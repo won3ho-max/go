@@ -24,6 +24,10 @@ SCREEN_CASES = [
     ("신학기 맞아 학용품 물가 들썩", False),               # 신학기 ≠ 수협은행장
     ("강호동, 새 예능으로 복귀", False),                   # 방송인
     ("영덕 강구농협, 쌀작목반 회의 개최…농가 판로·소득 증대 방안 논의", False),
+    # 제목에 추적 대상이 없으면 요약에 은행명이 있어도 넣지 않는다 (2026-12-01 사례)
+    ("AI 비서가 계좌이체-금융상품 가입 '척척'", False),
+    ("데일리파트너스, GA 인수 펀드 조성 검토", False),
+    ("김영록 경남도의원, 증시 안전판 '증안펀드 40조원' 확대 촉구", False),
     # 사진 설명처럼 생겼어도 사건이면 남긴다
     ("사퇴 압박 받는 강호동 농협중앙회장", True),
 ]
@@ -43,7 +47,7 @@ HOUR = 3600
 
 def test_screen():
     for title, expected in SCREEN_CASES:
-        assert c.screen(title)[0] is expected, f"후보 판정 {not expected} (기대 {expected}): {title}"
+        assert c.screen(title, '은행 대출 관련 내용')[0] is expected, f"후보 판정 {not expected} (기대 {expected}): {title}"
 
 
 def test_strict():
@@ -97,6 +101,8 @@ def test_stale_breaking():
     c._consider(cands, set(), [], "[속보] 금융위, 가계대출 규제 강화", 'https://example.com/a', '', '', old)
     c._consider(cands, set(), [], "[속보] 금융위, 가계대출 규제 강화 발표", 'https://example.com/b', '', '', fresh)
     assert [x['url'] for x in cands] == ['https://example.com/b']
+    c._consider(cands, set(), [], "금융위, 가계대출 규제 강화 세부안", 'https://example.com/c', '', '', formatdate(time.time() - 7 * HOUR))
+    assert [x['url'] for x in cands] == ['https://example.com/b']   # 6시간 넘은 기사도 넣지 않는다
 
 
 def test_feeds():
@@ -114,9 +120,14 @@ def test_select_without_ai():
     for t in ("[단독] 농협금융, 순익 기여도 오류…증권은 높게, 은행은 낮게", "강호동 농협중앙회장, 연세대서 협동조합 특강"):
         c._consider(cands, seen, titles, t, 'https://example.com/' + str(len(cands)), '', '', '')
     assert len(cands) == 2
+    # 고장 직후에는 아무것도 보내지 않고 다음 수집으로 미룬다
+    c.LLM_STATE['down_since'] = None
+    assert c._select(cands, seen, titles) == []
+    assert c.LLM_STATE['ok'] is False and c.LLM_STATE['down_since'] is not None
+    # 고장이 1시간 넘게 이어지면 엄격 기준만 보낸다
+    c.LLM_STATE['down_since'] -= c.LLM_FALLBACK_AFTER_SEC + 1
     picked = c._select(cands, seen, titles)
     assert [p['title'] for p in picked] == ["[단독] 농협금융, 순익 기여도 오류…증권은 높게, 은행은 낮게"]
-    assert c.LLM_STATE['ok'] is False
     assert c._llm_dedup([{'title': 'x'}], []) == [None]   # AI 없으면 규칙으로 넘긴다
 
 

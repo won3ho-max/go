@@ -115,7 +115,7 @@ async def report_filter_state(context):
     if ok is not None and ok != _reported['llm']:
         _reported['llm'] = ok
         notes.append("✅ AI 판정이 정상 작동합니다." if ok else
-                     "⚠️ AI 판정이 작동하지 않습니다. 복구될 때까지 [단독]·허용어 기사만 보냅니다.\n" + LLM_STATE['error'])
+                     "⚠️ AI 판정이 작동하지 않습니다. 판정을 미뤘다가 복구되면 보내고, 1시간 넘게 이어지면 [단독]·허용어 기사만 보냅니다.\n" + LLM_STATE['error'])
     for text in notes:
         try:
             await context.bot.send_message(chat_id=ADMIN_CHAT_ID, text=text)

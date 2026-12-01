@@ -152,12 +152,45 @@ def _is_blocked_source(url: str, source_name: str = '') -> bool:
 ANTHROPIC_API_KEY = os.getenv('ANTHROPIC_API_KEY', '')
 LLM_MODEL = 'claude-haiku-5-5'
 LLM_BATCH = 15  # 한 번의 호출로 판정할 기사 수
+LLM_FALLBACK_AFTER_SEC = 3600  # AI 고장이 이만큼 이어지면 엄격 기준으로 보내기 시작한다
 
 # AI 판정 상태 — main.py가 읽어 관리자에게 알린다.
 # 2026-02에 모델이 폐기된 뒤 오류가 조용히 '통과'로 처리돼 9개월간 아무도 몰랐다. 다시는 조용히 넘기지 않는다.
 LLM_STATE = {'ok': None, 'error': ''}  # ok: True 정상 / False 고장 / None 아직 호출 전
 
 _llm_cache: dict[str, bool] = {}
+# 판정 결과는 파일에 남긴다. 메모리에만 두면 재시작·캐시 비움 뒤 같은 기사를 다시 판정하게 되고,
+# 그때 판정이 뒤집히면 몇 시간 전에 걸렀던 기사가 늦게 나간다.
+_JUDGE_CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'judge_cache.json')
+_JUDGE_CACHE_TTL = 48 * 3600
+_llm_cache_ts: dict[str, float] = {}
+
+
+def _load_judge_cache() -> None:
+    try:
+        with open(_JUDGE_CACHE_FILE, encoding='utf-8') as f:
+            raw = json.load(f)
+    except Exception:
+        return
+    now = time.time()
+    for title, (send, ts) in raw.items():
+        if now - ts < _JUDGE_CACHE_TTL:
+            _llm_cache[title] = bool(send)
+            _llm_cache_ts[title] = ts
+
+
+def _save_judge_cache() -> None:
+    now = time.time()
+    keep = {t: [s, _llm_cache_ts.get(t, now)] for t, s in _llm_cache.items()
+            if now - _llm_cache_ts.get(t, now) < _JUDGE_CACHE_TTL}
+    try:
+        with open(_JUDGE_CACHE_FILE, 'w', encoding='utf-8') as f:
+            json.dump(keep, f, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"판정 기록 저장 오류: {e}")
+
+
+_load_judge_cache()
 # AI가 거른 기사 제목 — main.py가 하루 한 번 관리자에게 보여주고 비운다 (판정 기준 점검용)
 AI_REJECTED: list = []
 
@@ -180,6 +213,10 @@ JUDGE_SYSTEM = """당신은 머니투데이방송(MTN) 금융부 기자들이 �
 - 협약(MOU)·제휴·회동·접견·면담, 행사·세미나·포럼·시상·수상·기념식
 - 경영진 동정: 특강, 현장 방문, 간담회 참석, 해외 인사 접견, 행사 발언처럼 일정을 알리는 기사와 사진 설명 기사
 - 상품·서비스·앱 출시와 개편, 이벤트·우대금리 홍보, 채용 절차 안내
+- 기능·서비스를 소개하는 기사 (예: "AI 비서가 계좌이체·상품 가입 척척")
+- 회사 내부 교육·워크숍·결의, 이사회 교육 (예: "이사회 내부통제 교육…책무구조도 대응 강화")
+- 소형 금융사·GA·핀테크·자산운용사의 사업 계획·검토·추진 소식 (예: "OO파트너스, GA 인수 펀드 조성 검토")
+- 지방의원·정치인·단체가 무언가를 촉구·제안·주장한 기사. 정부·국회·당국이 실제로 결정·발표한 것만 보낸다
 - "~에 앞장", "~ 강화", "~ 박차", "~ 나선다"처럼 회사가 주어인 자기 홍보성 제목
 - 소비자 생활 팁, 상품 비교, 퀴즈 정답, 환율·시세 표
 - 칼럼·기고·사설·인터뷰 연재. 단, [금융 히스토리]·[금융 인사이트]·[금융 풍속도]·[금융 IN]·[금융 NOW]·[CEO 라운지] 연재는 보낸다
@@ -191,6 +228,7 @@ JUDGE_SYSTEM = """당신은 머니투데이방송(MTN) 금융부 기자들이 �
 - 지역 단위 조합(○○농협·○○축협·○○수협)과 지역본부·시군지부는 횡령·금융사고·수사·부실·합병·선거 비리 같은 사건일 때만 보낸다. 실적 자랑, 행사, 조합원 지원, 농산물 소식은 보내지 않는다.
 
 애매하면 제목에 새로운 사실(수치·결정·갈등)이 있는지를 본다. 있으면 보내고, 회사가 한 일을 알리는 데 그치면 보내지 않는다.
+기자가 이 기사를 보고 취재에 나설 이유가 없다면 보내지 않는다. 확신이 없으면 보내지 않는 쪽을 고른다.
 
 기사 목록이 번호와 함께 주어진다. 기사마다 보낼지(send)를 판정한다."""
 
@@ -317,8 +355,6 @@ def _llm_judge(items: list) -> dict:
     if not ANTHROPIC_API_KEY:
         LLM_STATE.update(ok=False, error='ANTHROPIC_API_KEY가 설정되지 않음')
         return verdicts
-    if len(_llm_cache) > 5000:
-        _llm_cache.clear()
 
     try:
         import anthropic
@@ -346,6 +382,7 @@ def _llm_judge(items: list) -> dict:
                 if 1 <= v['n'] <= len(batch):
                     key = batch[v['n'] - 1]['title'].strip()
                     verdicts[key] = _llm_cache[key] = bool(v['send'])
+                    _llm_cache_ts[key] = time.time()
                     if not v['send']:
                         logger.info(f"AI 차단: {key[:60]}")
                         if len(AI_REJECTED) < 300:
@@ -1365,11 +1402,11 @@ def screen(title, summary=''):
     엄격 기준 = AI를 쓸 수 없을 때 대신 쓰는 보수적 기준([단독] 또는 허용어).
     """
     # 1) 범위 — 제목에 추적 대상이 있어야 한다.
-    #    예외: 제목이 '금고'·금융상품어뿐이어도 요약에 추적 대상이 있으면 범위로 본다.
+    #    예외는 지자체 '금고' 하나뿐이다(요약에 은행명이 있으면 범위). 예전에는 제목에 '펀드'·'금융상품'만 있어도
+    #    요약을 보고 넣었는데, 네이버 요약에는 '은행'이 흔히 들어 있어 알맹이 없는 기사가 대거 들어왔다.
     title_has_kw = any(kw in title for kw in KEYWORDS)
     has_standalone_gumgo = '금고' in title and '새마을' not in title
-    has_product_hint = any(p in title for p in CLICKBAIT_PRODUCT_HINTS)
-    summary_fallback = (not title_has_kw) and (has_standalone_gumgo or has_product_hint) \
+    summary_fallback = (not title_has_kw) and has_standalone_gumgo \
         and any(kw in summary for kw in KEYWORDS)
     if not title_has_kw and not summary_fallback and not _has_exec_name(title):
         return False, False
@@ -1406,6 +1443,8 @@ def is_relevant(title, summary=''):
 
 
 STALE_BREAKING_SEC = 3 * 3600
+# 발행 6시간이 지나 처음 보내게 되는 기사는 보내지 않는다 (아침 기사가 저녁에 나가는 사례가 반복됨)
+MAX_AGE_SEC = 6 * 3600
 
 
 def _published_ts(published: str):
@@ -1432,9 +1471,10 @@ def _consider(candidates: list, seen: set, seen_titles: list,
     if not title or not url:
         return
     # 몇 시간 지나 들어온 [속보]는 이미 정리 기사로 대체됐다 (11-22 오전 9시대 속보가 저녁 6시에 나간 사례)
-    if '[속보]' in title:
-        ts = _published_ts(published)
-        if ts is not None and time.time() - ts > STALE_BREAKING_SEC:
+    ts = _published_ts(published)
+    if ts is not None:
+        age = time.time() - ts
+        if age > MAX_AGE_SEC or ('[속보]' in title and age > STALE_BREAKING_SEC):
             return
     if _is_blocked_source(url, source):
         return
@@ -1455,15 +1495,27 @@ def _select(candidates: list, seen: set, seen_titles: list) -> list:
     AI가 판정하지 못한 기사는 엄격 기준을, AI가 중복 여부를 판정하지 못한 기사는 규칙 중복 판정을 따른다.
     """
     verdicts = _llm_judge(candidates)
+    if verdicts:
+        _save_judge_cache()
+    now = time.time()
+    if LLM_STATE['ok'] is False:
+        LLM_STATE.setdefault('down_since', now)
+        if LLM_STATE['down_since'] is None:
+            LLM_STATE['down_since'] = now
+    elif LLM_STATE['ok'] is True:
+        LLM_STATE['down_since'] = None
+    down_since = LLM_STATE.get('down_since')
+    # AI가 판정하지 못한 기사는 다음 수집 때 다시 판정한다(보낸 것으로 기록하지 않으므로 다시 후보가 된다).
+    # 고장이 1시간 넘게 이어질 때만 엄격 기준([단독]·허용어)으로 보낸다.
+    strict_fallback = down_since is not None and now - down_since >= LLM_FALLBACK_AFTER_SEC
     passing = []
     for c in candidates:
         send = verdicts.get(c['title'].strip())
         if send is None:
-            send = c['strict_ok']
+            send = c['strict_ok'] and strict_fallback
         if send:
             passing.append(c)
 
-    now = time.time()
     recent = [t for t, ts in seen_titles if now - ts < 24 * 3600]
     dup_flags = _llm_dedup(passing, recent)
 
