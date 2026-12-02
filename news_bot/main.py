@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 from dotenv import load_dotenv
-from collector import fetch_new_articles, format_article, LLM_STATE, NAVER_ENABLED, NAVER_STATE, AI_REJECTED
+from collector import (fetch_new_articles, format_article, LLM_STATE, NAVER_ENABLED, NAVER_STATE,
+                       AI_REJECTED, DEDUPED, find_decisions)
 
 KST = ZoneInfo('Asia/Seoul')
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -135,6 +136,24 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+async def why_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/why 검색어 — 최근 48시간 기사 처리 기록에서 제목을 찾아 어느 단계에서 어떻게 됐는지 알려준다."""
+    if str(update.effective_chat.id) != str(ADMIN_CHAT_ID):
+        return
+    query = ' '.join(context.args or [])
+    if not query:
+        await update.message.reply_text("사용법: /why 제목에 든 낱말 (예: /why KB금융 70년대생)")
+        return
+    rows = find_decisions(query)
+    if not rows:
+        await update.message.reply_text(
+            f"'{query}'가 든 제목의 처리 기록이 없습니다.\n"
+            "수집되지 않았거나, 제목에 추적 대상(금융사·당국 이름 등)이 없어 범위 밖으로 빠진 기사입니다.")
+        return
+    lines = [f"[{stage}] {datetime.fromtimestamp(ts, KST):%m-%d %H:%M}\n{title[:80]}" for title, stage, ts in rows]
+    await update.message.reply_text('\n\n'.join(lines))
+
+
 async def news_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("🔍 뉴스 확인 중...")
     articles = fetch_new_articles()
@@ -165,11 +184,14 @@ async def heartbeat(context):
 
 async def send_rejected_digest(context):
     """AI가 거른 기사 제목을 관리자에게 보여준다. 잘못 거른 기사가 있으면 판정 기준을 고칠 근거가 된다."""
-    if not AI_REJECTED:
+    if not AI_REJECTED and not DEDUPED:
         return
-    titles = AI_REJECTED[:]
+    titles, dups = AI_REJECTED[:], DEDUPED[:]
     AI_REJECTED.clear()
+    DEDUPED.clear()
     lines = [f"🤖 AI가 거른 기사 {len(titles)}건 (잘못 거른 것이 있으면 알려주세요)"] + [f"· {t[:70]}" for t in titles]
+    if dups:
+        lines += ['', f"🔁 중복으로 뺀 기사 {len(dups)}건"] + [f"· {t[:70]}" for t in dups]
     chunk = ''
     try:
         for line in lines:
@@ -255,6 +277,7 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("news", news_command))
+    app.add_handler(CommandHandler("why", why_command))
 
     app.job_queue.run_repeating(
         scheduled_check,

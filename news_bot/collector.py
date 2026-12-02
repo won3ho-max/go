@@ -191,6 +191,45 @@ def _save_judge_cache() -> None:
 
 
 _load_judge_cache()
+
+# 기사별 처리 기록 — "이 기사 왜 안 왔어?"에 답하기 위해 후보 단계 이후의 결과를 48시간 남긴다.
+_DECISIONS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'decisions.json')
+DECISIONS: dict = {}   # 제목 → [단계, 시각]
+# 중복으로 뺀 기사 제목 — main.py가 AI_REJECTED와 함께 하루 한 번 관리자에게 보여준다
+DEDUPED: list = []
+
+
+def _record(title: str, stage: str) -> None:
+    DECISIONS[title.strip()] = [stage, time.time()]
+
+
+def _load_decisions() -> None:
+    try:
+        with open(_DECISIONS_FILE, encoding='utf-8') as f:
+            DECISIONS.update(json.load(f))
+    except Exception:
+        pass
+
+
+def _save_decisions() -> None:
+    now = time.time()
+    for t in [t for t, (_, ts) in DECISIONS.items() if now - ts > 48 * 3600]:
+        del DECISIONS[t]
+    try:
+        with open(_DECISIONS_FILE, 'w', encoding='utf-8') as f:
+            json.dump(DECISIONS, f, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"처리 기록 저장 오류: {e}")
+
+
+def find_decisions(query: str, limit: int = 10) -> list:
+    """검색어(띄어쓰기로 여러 개)가 모두 들어간 제목의 처리 기록 [(제목, 단계, 시각)] — 최근 것부터."""
+    words = [w for w in query.split() if w]
+    rows = [(t, s, ts) for t, (s, ts) in DECISIONS.items() if words and all(w in t for w in words)]
+    return sorted(rows, key=lambda r: -r[2])[:limit]
+
+
+_load_decisions()
 # AI가 거른 기사 제목 — main.py가 하루 한 번 관리자에게 보여주고 비운다 (판정 기준 점검용)
 AI_REJECTED: list = []
 
@@ -203,6 +242,7 @@ JUDGE_SYSTEM = """당신은 머니투데이방송(MTN) 금융부 기자들이 �
 - 실적, 건전성, 연체·부실, 자본 확충·증자·배당
 - 당국의 제재·검사·제도 변경·규제 발표, 법 개정
 - CEO·임원 인선과 연임·사퇴, 지배구조·선거제도(농협중앙회장 직선제, 농협법 개정 등)
+- 금융그룹·은행·보험·카드사 CEO·임원 인사 전망과 하마평 (누가 거론되는지, 세대교체, 인사 시점). "인사 임박…70년대생 CEO 전면 배치?"처럼 물음표로 끝나는 전망 기사도 보낸다
 - 횡령·배임·금융사고·수사·소송·과징금, 내부통제 문제, 노사 갈등
 - 금리·가계부채·대출 규제·환율 등 금융시장과 정책 분석
 - 인수합병·매각·출자, 지자체 금고 선정 경쟁
@@ -228,7 +268,8 @@ JUDGE_SYSTEM = """당신은 머니투데이방송(MTN) 금융부 기자들이 �
 - 지역 단위 조합(○○농협·○○축협·○○수협)과 지역본부·시군지부는 횡령·금융사고·수사·부실·합병·선거 비리 같은 사건일 때만 보낸다. 실적 자랑, 행사, 조합원 지원, 농산물 소식은 보내지 않는다.
 
 애매하면 제목에 새로운 사실(수치·결정·갈등)이 있는지를 본다. 있으면 보내고, 회사가 한 일을 알리는 데 그치면 보내지 않는다.
-기자가 이 기사를 보고 취재에 나설 이유가 없다면 보내지 않는다. 확신이 없으면 보내지 않는 쪽을 고른다.
+기자가 이 기사를 보고 취재에 나설 이유가 없다면 보내지 않는다.
+확신이 서지 않을 때: 회사가 스스로 알린 홍보성 내용이면 보내지 않고, 인사·지배구조·규제·실적·사건에 관한 내용이면 보낸다.
 
 기사 목록이 번호와 함께 주어진다. 기사마다 보낼지(send)를 판정한다."""
 
@@ -273,7 +314,11 @@ DEDUP_SYSTEM = """당신은 금융 뉴스 텔레그램 채널에서 같은 뉴�
 다른 뉴스로 본다(dup=false):
 - 같은 사안이라도 새로운 사실이 나온 경우: 전망·관측 기사 뒤의 확정 결과, 후속 결정, 새 수치, 반발·논란 같은 새 전개
 - 앞선 보도에 없던 내용을 처음 전하는 [단독]
-- 같은 회사·같은 주제지만 서로 다른 일을 다룬 기사"""
+- 같은 회사·같은 주제지만 서로 다른 일을 다룬 기사
+- 같은 흐름의 다음 단계 (예: "KB국민은행장 후보 추천" 뒤의 "KB금융 계열사 사장단 인사 전망")
+- 업계 전체를 다룬 기사와 특정 회사를 다룬 기사 (예: "4대 금융지주 젊은 리더십 확산하나"와 "KB금융 계열사 70년대생 CEO 전면 배치?")
+전망·분석 기사는 같은 사안이라도 제목에 새로운 인물·수치·단계가 있으면 다른 뉴스로 본다.
+같은 뉴스로 보는 것은 같은 발표·사건을 받아 쓴 기사가 핵심이다. 애매하면 다른 뉴스로 본다."""
 
 _DEDUP_SCHEMA = {
     'type': 'object',
@@ -1475,11 +1520,15 @@ def _consider(candidates: list, seen: set, seen_titles: list,
     if ts is not None:
         age = time.time() - ts
         if age > MAX_AGE_SEC or ('[속보]' in title and age > STALE_BREAKING_SEC):
+            if title.strip() not in DECISIONS:
+                _record(title, f'늦게 수집됨(발행 {age / 3600:.0f}시간 경과)')
             return
     if _is_blocked_source(url, source):
         return
     is_candidate, strict_ok = screen(title, summary)
     if not is_candidate:
+        if any(kw in title for kw in KEYWORDS) and title.strip() not in DECISIONS:
+            _record(title, '규칙 단계 탈락(홍보·형식 패턴 또는 1차산업)')
         return
     if get_article_id(url, title) in seen:
         return
@@ -1511,10 +1560,15 @@ def _select(candidates: list, seen: set, seen_titles: list) -> list:
     passing = []
     for c in candidates:
         send = verdicts.get(c['title'].strip())
+        verdict = send
         if send is None:
             send = c['strict_ok'] and strict_fallback
         if send:
             passing.append(c)
+        elif verdict is False:
+            _record(c['title'], 'AI 판정 탈락(보도자료성·자잘한 기사)')
+        else:
+            _record(c['title'], '판정 보류(AI 고장 — 복구 후 재판정)')
 
     recent = [t for t, ts in seen_titles if now - ts < 24 * 3600]
     dup_flags = _llm_dedup(passing, recent)
@@ -1522,14 +1576,20 @@ def _select(candidates: list, seen: set, seen_titles: list) -> list:
     picked = []
     for c, dup in zip(passing, dup_flags):
         exact = any(_normalize_title(t) == _normalize_title(c['title']) for t, _ in seen_titles)
+        by_ai = dup is not None
         if dup is None:
             dup = _is_similar_title(c['title'], seen_titles)
         if dup or exact:
             logger.info(f"중복 제외: {c['title'][:60]}")
+            _record(c['title'], '중복 제외(' + ('같은 제목' if exact else 'AI 판정' if by_ai else '단어 겹침 규칙') + ')')
+            if len(DEDUPED) < 300:
+                DEDUPED.append(c['title'])
             continue
+        _record(c['title'], '발송')
         seen.add(get_article_id(c['url'], c['title']))
         seen_titles.append([c['title'], time.time()])
         picked.append({k: c[k] for k in ('title', 'url', 'summary', 'published', 'source')})
+    _save_decisions()
     return picked
 
 
