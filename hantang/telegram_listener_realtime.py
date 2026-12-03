@@ -114,7 +114,7 @@ def tg_get(method, **params):
         params=params, timeout=POLL_TIMEOUT + 15).json()
 
 
-def tg_send(chat_id, text):
+def tg_send(chat_id, text, reply_to=None):
     """텔레그램 발송. 429(retry_after)·5xx는 기다렸다 다시 보낸다.
     예전엔 응답을 보지 않아, 텔레그램이 429/502를 주면 알림이 소리 없이 사라졌다
     (2026-11-09 21:52 이원호 '신한 금 선물 ETN' — 시트엔 기록됐는데 기록 알림이 안 옴)."""
@@ -122,7 +122,9 @@ def tg_send(chat_id, text):
         try:
             r = requests.post(
                 f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
-                data={"chat_id": chat_id, "text": text}, timeout=15)
+                data={"chat_id": chat_id, "text": text,
+                      **({"reply_to_message_id": reply_to, "allow_sending_without_reply": "true"}
+                         if reply_to else {})}, timeout=15)
             if r.ok:
                 return True
             wait = 3 * (i + 1)
@@ -1883,6 +1885,64 @@ def _remember_group(msg: dict):
             log(f"[경고] 단톡방 chat_id 저장 실패: {e}")
 
 
+# ── 단톡방 접수 답장 ──────────────────────────────────────────────────────
+# 추천·매도 처리 결과를 그 메시지에 답장으로 단다. 예전엔 결과가 운영자에게만 가서,
+# 멤버는 몇 건이 팔렸는지·무슨 종목으로 기록됐는지 알 수 없었다
+# (2026-12-03 김동환 '#매도 #누리플렉스' 뒤 "두개인데 하나만 매도입니다" 확인 글,
+#  11-16~17 오인식 3건은 본인이 카드를 보고서야 알았다).
+def reply_to(msg: dict, text: str):
+    try:
+        tg_send((msg.get("chat") or {}).get("id"), text, reply_to=msg.get("message_id"))
+    except Exception as e:
+        log(f"[경고] 접수 답장 실패: {e}")
+
+
+def _md2(d: str) -> str:
+    try:
+        x = datetime.date.fromisoformat(str(d)[:10])
+        return f"{x.month}/{x.day}"
+    except Exception:
+        return str(d)
+
+
+def holding_lots(cache, member: str, stock: str):
+    """직전+현재 분기 활성 칸에서 member가 들고 있는 stock의 추천일 목록(오래된 순)."""
+    key = _split_stock_label(stock)[1]
+    out = []
+    for tws, _v in (cache.prev(), cache.ensure()):
+        if tws is None:
+            continue
+        vals = cache.values(tws, fresh=True)
+        blk = next((b for b in find_person_blocks(vals) if member in b["person"]), None)
+        if not blk:
+            continue
+        for r in range(blk["row_start"], blk["row_end"] + 1):
+            row = (vals[r - 1] + [""] * 12)[:12] if r - 1 < len(vals) else [""] * 12
+            if row[9].strip() and _split_stock_label(row[9])[1] == key:
+                out.append(row[10].strip()[:10])
+    return sorted(out)
+
+
+def sell_reply_line(cache, member: str, stock: str, ok: bool, result: str) -> str:
+    if not ok:
+        if "찾을 수 없음" in (result or ""):
+            held = []
+            for tws, _v in (cache.prev(), cache.ensure()):
+                if tws is not None:
+                    held += [h for h in active_holdings(cache.values(tws), member) if h not in held]
+            return (f"⚠️ {_josa(stock, '은', '는')} 지금 보유 중이 아니라 매도하지 않았어요.\n"
+                    f"지금 보유: {', '.join(held) if held else '없음'}")
+        return f"⚠️ {stock} 매도를 처리하지 못했어요. 총무가 확인할게요."
+    sold = re.findall(r"추천일 (\d{4}-\d{2}-\d{2}) → 매도일", result or "")
+    lots = holding_lots(cache, member, stock)
+    head = f"✅ {stock} 매도 접수 — {', '.join(_md2(d) for d in sold)} 추천분 {len(sold)}건"
+    if "맞는 추천분이 없어 기본 규칙 적용" in (result or ""):
+        head += "\n(말씀하신 날짜의 추천분이 없어 가장 오래된 것부터 팔았어요)"
+    rest = (f"남은 보유: {len(lots)}건 ({', '.join(_md2(d) + ' 추천' for d in lots)})"
+            if lots else "남은 보유: 없음")
+    return f"{head}\n{rest}"
+
+
 def handle_message(msg: dict, cache: SheetCache):
     text = msg.get("text", "") or msg.get("caption", "") or ""
     chat = msg.get("chat", {})
@@ -1924,6 +1984,8 @@ def handle_message(msg: dict, cache: SheetCache):
                          f"※ {rec_day} 분기 탭을 찾지도 만들지도 못함 → 자동기록 안 함"
                          + (f"\n※ {rec_day} 미추천 패널티 보류 등록" if held else ""))
             log(f"[매수-탭없음] {member} {rec_day} | 원문: {body}")
+            reply_to(msg, f"⚠️ {member}님 추천 글은 받았는데 기록을 못 했어요. 총무가 확인해 기록할게요."
+                          + (" (그동안 미추천 패널티는 보류)" if held else ""))
             return
         pws, pvals = cache.prev(rec_day)
         hist = past_labels(values, member)
@@ -1938,6 +2000,9 @@ def handle_message(msg: dict, cache: SheetCache):
                          + (f"\n※ {rec_day} 미추천 패널티 보류 등록 — 종목을 수동 기록하면 해제, "
                             f"정말 미추천이면 {UNRESOLVED_TAB} status에 '패널티'" if held else ""))
             log(f"[매수-미인식] {member}: {why}")
+            reply_to(msg, f"⚠️ {member}님 추천 글은 받았는데 종목을 못 알아봤어요. 총무가 확인해 기록할게요."
+                          + (" (그동안 미추천 패널티는 보류)" if held else "")
+                          + "\n종목명을 맨 앞에 '#종목명'으로 써 주면 정확해요.")
             return
         dup = find_active_dup(values, member, stock)
         # 중복 판정은 '기록할 분기 탭' 안에서만 한다. 분기가 바뀌면 점수도 새로 시작하므로
@@ -1956,6 +2021,7 @@ def handle_message(msg: dict, cache: SheetCache):
                          f"→ 중복 의심으로 자동기록 보류(정당한 재추천이면 "
                          f"batch_add allow_dup=true로 수동 추가)\n근거: {why}")
             log(f"[매수-중복보류] {member}/{stock}: {dup} | 근거: {why} | 원문: {body}")
+            reply_to(msg, f"ℹ️ {_josa(stock, '은', '는')} {_md2(rec_day)} 추천으로 이미 접수돼 있어요. 따로 기록하지 않았어요.")
             return
         ok, result = add_stock(ws, values, member, stock, rec_day)
         if not ok and unresolved_add(cache, rec_day, member, f"기록 실패: {stock}", body):
@@ -1971,6 +2037,17 @@ def handle_message(msg: dict, cache: SheetCache):
         # '정상 기록'되면 무엇을 보고 그렇게 판정했는지 되짚을 수가 없었다.
         # (2026-09-28 송지호 → 'PCB 뱅코프(PCB)' 오기록)
         log(f"[매수-{'기록' if ok else '실패'}] {member}/{stock}: {result} | 근거: {why} | 원문: {body}")
+        if ok:
+            lots = holding_lots(cache, member, stock)
+            txt = f"✅ {member} · {stock} 추천 접수 ({_md2(rec_day)} 추천)"
+            if len(lots) > 1:
+                txt += f"\n재추천 — 지금 {stock} 보유 {len(lots)}건 ({', '.join(_md2(d) for d in lots)})"
+            if rec_day != today_kst():
+                txt += f"\n※ 오늘은 휴장이라 추천일은 다음 거래일 {_md2(rec_day)}로 기록했어요"
+            txt += "\n종목이 다르면 바로 말씀해 주세요!"
+            reply_to(msg, txt)
+        else:
+            reply_to(msg, f"⚠️ {stock} 기록 중 오류가 났어요. 총무가 확인할게요.")
     else:  # sell
         if not member:
             notify_admin(f"🔴 매도 감지(미매핑) — id={sid} {sender}\n원문: {body}\n"
@@ -1991,19 +2068,25 @@ def handle_message(msg: dict, cache: SheetCache):
                          f"사유: {why}\n"
                          f"보유 중: {', '.join(held) if held else '없음'}")
             log(f"[매도-미인식] {member}: {why}")
+            reply_to(msg, f"⚠️ 매도할 종목을 못 찾았어요. 총무가 확인할게요.\n"
+                          f"지금 보유: {', '.join(held) if held else '없음'}")
             return
         # 한 메시지에 여러 종목을 줄마다 적은 경우(10/29 안병열 '#아모텍 1단위 / #SK하이닉스')
         # 줄별로 따로 인식해 각각 판다. 예전엔 한 종목만 잡고 나머지는 버렸다.
         plan = _multi_sell_plan(text, held)
         if len(plan) >= 2:
-            lines = []
+            lines, results = [], []
             ok_any = False
             for stk, cnt, ln, hint in plan:
                 ok1, res1 = sell_across(cache, member, stk, today_kst(), count=cnt, rec_hint=hint)
+                results.append((ok1, res1))
                 ok_any = ok_any or ok1
                 lines.append(f"{'✅' if ok1 else '❌'} {stk} ({'전량' if cnt is None else f'{cnt}건'}) ← '{ln}'\n{res1}")
             notify_admin(f"{'✅' if ok_any else '❌'} 매도 자동처리(복수 종목) — {member}\n원문: {body}\n" + "\n".join(lines))
             log(f"[매도-복수] {member}: " + " || ".join(x.replace(chr(10), ' ') for x in lines) + f" | 원문: {body}")
+            reply_to(msg, f"{member}님 매도 접수 결과\n" + "\n".join(
+                sell_reply_line(cache, member, stk, ok1, res1) for (stk, _c, _l, _h), (ok1, res1) in zip(plan, results))
+                + "\n매도가는 오늘 종가로 확정돼요.")
             return
         cnt = _sell_count(text)
         hint = _rec_hint(_name_head(text))
@@ -2017,6 +2100,8 @@ def handle_message(msg: dict, cache: SheetCache):
         icon = "✅" if ok else "❌"
         notify_admin(f"{icon} 매도 자동처리 — {member} / {stock}\n원문: {body}\n{result}\n근거: {why}")
         log(f"[매도-{'처리' if ok else '실패'}] {member}/{stock}: {result} | 근거: {why} | 원문: {body}")
+        reply_to(msg, sell_reply_line(cache, member, stock, ok, result)
+                 + ("\n매도가는 오늘 종가로 확정돼요." if ok else ""))
 
 
 # '전량' 의도 표현. 같은 종목을 여러 번 추천해 여러 줄 들고 있을 때 한 메시지로 다 판다.
