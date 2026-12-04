@@ -199,11 +199,11 @@
       <textarea id="kws" placeholder="비교할 문구를 한 줄에 하나씩 (최대 10개)&#10;예적금 이자&#10;파킹통장&#10;적금 풍차돌리기"></textarea>
       <div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap">
         <select id="cperiod">
-          <option value="30">최근 1달</option><option value="90" selected>최근 3달</option>
-          <option value="180">최근 6달</option><option value="365">최근 1년</option><option value="all">전체 기간</option>
+          <option value="30">최근 1달</option><option value="90">최근 3달</option>
+          <option value="180">최근 6달</option><option value="365">최근 1년</option><option value="all" selected>전체 기간</option>
         </select>
-        <select id="ctop"><option value="10">상위 10개</option><option value="20" selected>상위 20개</option><option value="50">상위 50개</option></select>
-        <select id="ctitleMode"><option value="any">제목에 단어 하나라도</option><option value="all">제목에 모든 단어</option><option value="none">제목 상관없음</option></select>
+        <select id="ctop"><option value="0" selected>전체 합계(뷰트랩 방식)</option><option value="10">상위 10개</option><option value="20">상위 20개</option><option value="50">상위 50개</option></select>
+        <select id="ctitleMode"><option value="any">제목에 단어 하나라도</option><option value="all">제목에 모든 단어</option><option value="none" selected>제목 상관없음</option></select>
         <label class="chk"><input type="checkbox" id="cnoShorts"> 쇼츠 빼기</label>
         <label class="chk">기여도 <select id="cminContrib"></select></label>
         <select id="cgradeJoin" title="기여도·성과도 조건을 둘 다 만족(그리고) / 하나만 만족(또는)"><option value="and">그리고</option><option value="or">또는</option></select>
@@ -354,7 +354,9 @@ $("#q").onkeydown = e => { if (e.key === "Enter") doSearch(); };
 const SFILT = ["#period", "#wide", "#titleMode", "#noShorts", "#minContrib", "#gradeJoin", "#minRatio", "#minViews", "#maxSubs", "#view"];
 const CFILT = ["#cperiod", "#ctop", "#ctitleMode", "#cnoShorts", "#cminContrib", "#cgradeJoin", "#cminRatio"];
 function saveFilters() { const o = {}; [...SFILT, ...CFILT].forEach(s => { const e = $(s); o[s] = e.type === "checkbox" ? e.checked : e.value; }); localStorage.setItem("filters", JSON.stringify(o)); }
-function loadFilters() { const o = JSON.parse(localStorage.getItem("filters") || "{}"); for (const [s, v] of Object.entries(o)) { const e = $(s); if (!e) continue; if (e.type === "checkbox") e.checked = v; else e.value = v; } }
+function loadFilters() { const o = JSON.parse(localStorage.getItem("filters") || "{}");
+  // 2026-12-04 문구 비교 기본값을 뷰트랩 방식(전체 기간·전체 합계·제목 상관없음)으로 바꿈 → 예전에 저장된 값은 한 번 버린다
+  if (!localStorage.getItem("cmpv2")) { ["#cperiod", "#ctop", "#ctitleMode"].forEach(k => delete o[k]); localStorage.setItem("cmpv2", "1"); } for (const [s, v] of Object.entries(o)) { const e = $(s); if (!e) continue; if (e.type === "checkbox") e.checked = v; else e.value = v; } }
 loadFilters();
 SFILT.forEach(s => $(s).onchange = () => { saveFilters(); markPreset(); if (videos.length) renderSearch(); });
 const PRESETS = {
@@ -383,7 +385,7 @@ async function doCompare() {
   const q = $("#kws").value.trim(); if (!q) return;
   $("#btnCompare").disabled = true; $("#compareOut").innerHTML = `<div class="msg">비교 중… (문구가 많으면 1분 넘게 걸릴 수 있습니다)</div>`;
   try {
-    cmp = await api("/api/compare?" + new URLSearchParams({ q, period: $("#cperiod").value, top: "50",
+    cmp = await api("/api/compare?" + new URLSearchParams({ q, period: $("#cperiod").value, top: "0",
       titleMode: $("#ctitleMode").value, noShorts: $("#cnoShorts").checked ? "1" : "0" }));
     renderCompare();
   } catch (e) { $("#compareOut").innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
@@ -394,20 +396,21 @@ function renderCompare() {
   const mc = +$("#cminContrib").value, mr = +$("#cminRatio").value, join = $("#cgradeJoin").value, top = +$("#ctop").value;
   cmp.rows.forEach(r => prep(r.videos));
   const rows = cmp.rows.map(r => {
-    const vids = r.videos.filter(x => gradePass(x, mc, mr, join)).sort((a, b) => b.views - a.views).slice(0, top);
+    const vids = r.videos.filter(x => gradePass(x, mc, mr, join)).sort((a, b) => b.views - a.views).slice(0, top || undefined);
     const total = vids.reduce((s, x) => s + x.views, 0);
     return { ...r, videos: vids, count: vids.length, total, avg: vids.length ? Math.round(total / vids.length) : 0 };
   }).sort((a, b) => b.total - a.total), max = Math.max(...rows.map(r => r.total), 1);
   const gtxt = (mc === 9 && mr === 9) ? "" : ` · 등급 조건: ${[mc !== 9 ? "기여도 " + GRADES[mc] + " 이상" : "", mr !== 9 ? "성과도 " + GRADES[mr] + " 이상" : ""].filter(Boolean).join(join === "or" ? " 또는 " : " 그리고 ")}`;
   let h = `<table style="margin-top:14px"><thead><tr>
     <th class="l">순위</th><th class="l">문구</th><th class="l" style="width:38%">조회수 합계</th><th>영상 수</th><th>평균</th><th>둘 다 Good 이상</th></tr></thead><tbody>` +
-    rows.map((r, i) => `<tr><td class="l">${i + 1}</td><td class="l"><a href="#kw${i}"><b>${esc(r.keyword)}</b></a></td>
+    rows.map((r, i) => `<tr><td class="l">${i + 1}</td><td class="l"><a href="#kw${i}"><b>${esc(r.keyword)}</b></a>${r.few ? ' <span class="help" style="color:#d33">(결과 적음 — 비교 어려움)</span>' : ""}</td>
       <td class="l"><div style="display:flex;align-items:center;gap:8px"><div style="height:14px;border-radius:3px;background:var(--accent);width:${Math.max(r.total / max * 85, 1)}%"></div><b style="white-space:nowrap">${num(r.total)}</b></div></td>
       <td>${r.count}</td><td>${num(r.avg)}</td><td>${gradeStats(r.videos).good}</td></tr>`).join("") +
-    `</tbody></table><div class="help">관련도순 검색 50개 중 ${$("#ctitleMode").selectedOptions[0].text} 조건에 맞는 영상의 조회수 상위 ${top}개 기준${gtxt}. 문구를 누르면 아래 영상 목록으로 이동합니다.</div>`;
+    `</tbody></table><div class="help">유튜브 관련도순 검색 최대 200개(${$("#cperiod").selectedOptions[0].text}) 중 ${$("#ctitleMode").selectedOptions[0].text} 조건에 맞는 영상의 ${top ? `조회수 상위 ${top}개` : "전체"} 합계${gtxt}. 기본값은 뷰트랩과 같은 방식입니다. 긴 문장은 유튜브 API가 결과를 거의 주지 않아 ‘결과 적음’으로 표시되며, 뷰트랩 수치와 다를 수 있습니다. 문구를 누르면 아래 영상 목록으로 이동합니다.</div>`;
   h += rows.map((r, i) => `<div class="kwsec" id="kw${i}">
     <h3>${i + 1}. ${esc(r.keyword)}</h3>
     <div class="kwmeta">조회수 합계 ${num(r.total)} · 영상 ${r.count}개 · 기여도·성과도 모두 Good 이상 ${gradeStats(r.videos).good}개</div>
+    ${r.few ? `<div class="help" style="color:#d33">유튜브 검색 결과가 적습니다. 문장이 길면 유튜브 API가 결과를 거의 주지 않아 뷰트랩 수치와 비교할 수 없습니다.</div>` : ""}
     ${r.videos.length ? `<div class="grid">${r.videos.map(card).join("")}</div>` : `<div class="msg">해당 영상이 없습니다.</div>`}
   </div>`).join("");
   $("#compareOut").innerHTML = h;

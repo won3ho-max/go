@@ -616,23 +616,33 @@ def title_has(title, kw, mode="any"):
     return (all if mode == "all" else any)(w in t for w in words)
 
 
-def compare(keywords, period="90", top=20, title_mode="any", no_shorts=False):
-    """키워드별 상위 영상 조회수 합계 + 영상 목록 (썸네일 문구 후보 비교용)"""
+COMPARE_PAGES = 4   # 관련도순 50개 × 4쪽 = 최대 200개
+COMPARE_FEW = 30    # 이보다 적게 잡히면 '결과 적음' 표시 (긴 문장은 API가 0~몇 개만 준다)
+
+
+def compare(keywords, period="all", top=0, title_mode="none", no_shorts=False):
+    """문구별 조회수 합계 (썸네일·제목 후보 비교용). 기본값은 뷰트랩 방식에 맞춘 것:
+    뷰트랩 과거 검색 217회 결과 분석(2026-12-04) — 유튜브 관련도 검색 결과를 그대로 모으고(제목 단어 일치 아님),
+    기간 제한 없이, 쇼츠 포함, 잡힌 영상 전체(100~320개)의 조회수를 더한다.
+    짧은 검색어는 API 4쪽 결과가 뷰트랩 상위 50개 중 42개와 겹쳤다. 긴 문장은 API가 거의 결과를 안 줘서 재현이 안 되므로
+    결과가 적으면 few=True로 알린다. top=0이면 전체 합계, 숫자면 조회수 상위 N개만."""
     rows = []
     for kw in keywords:
-        data = cached("search", {"q": kw, "period": period, "order": "relevance", "pages": 1, "length": "any"},
-                      lambda kw=kw: search_videos(kw, period, "relevance", 1, "any"))
+        data = cached("search", {"q": kw, "period": period, "order": "relevance", "pages": COMPARE_PAGES, "length": "any"},
+                      lambda kw=kw: search_videos(kw, period, "relevance", COMPARE_PAGES, "any"))
         vids = korean_only(data["videos"])
         if title_mode in ("any", "all"):
             vids = [v for v in vids if title_has(v["title"], kw, title_mode)]
         if no_shorts:
             vids = [v for v in vids if not v.get("short")]
-        vids = sorted(vids, key=lambda v: v["views"], reverse=True)[:top]
+        vids = sorted(vids, key=lambda v: v["views"], reverse=True)
+        if top:
+            vids = vids[:top]
         total = sum(v["views"] for v in vids)
         rows.append({
             "keyword": kw, "count": len(vids), "total": total,
             "avg": round(total / len(vids)) if vids else 0,
-            "videos": vids, "cached": data.get("cached"),
+            "videos": vids, "cached": data.get("cached"), "few": len(vids) < COMPARE_FEW,
         })
     return {"rows": rows}
 
@@ -727,8 +737,8 @@ class Handler(BaseHTTPRequestHandler):
                 kws = [k.strip() for k in qs.get("q", "").split("\n") if k.strip()][:10]
                 if not kws:
                     return self.send_json({"error": "비교할 문구를 한 줄에 하나씩 입력해 주세요."}, 400)
-                data = compare(kws, qs.get("period", "90"), int(qs.get("top", "20")),
-                               qs.get("titleMode", "any"), qs.get("noShorts") == "1")
+                data = compare(kws, qs.get("period", "all"), int(qs.get("top", "0")),
+                               qs.get("titleMode", "none"), qs.get("noShorts") == "1")
                 data["quota"] = read_quota()
                 self.send_json(data)
             else:
