@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>유튜브 검색 도구</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --line:#e3e6ea; --text:#1d2228; --sub:#6b7480; --accent:#e0352b;
+          --great:#7b2ff7; --good:#1a8f3c; --normal:#8a929c; --bad:#e08a00; --worst:#c62828; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:"Pretendard","Malgun Gothic",sans-serif; background:var(--bg); color:var(--text); font-size:14px; }
+  header { background:#16191d; color:#fff; padding:14px 24px; display:flex; align-items:center; gap:24px; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:17px; margin:0; }
+  .tabs button { background:none; border:0; color:#aab; font-size:15px; padding:6px 10px; cursor:pointer; border-bottom:2px solid transparent; }
+  .tabs button.on { color:#fff; border-color:var(--accent); }
+  #quota { margin-left:auto; font-size:12px; color:#aab; }
+  main { max-width:1320px; margin:0 auto; padding:20px 24px 60px; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; background:var(--card); padding:12px 14px; border:1px solid var(--line); border-radius:10px; margin-bottom:8px; }
+  input[type=text], input[type=number], select, textarea { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  input[type=text] { flex:1; min-width:240px; font-size:15px; }
+  input[type=number] { width:64px; }
+  textarea { width:100%; min-height:110px; font-size:15px; }
+  button.go { background:var(--accent); color:#fff; border:0; border-radius:6px; padding:9px 18px; font:inherit; font-weight:700; cursor:pointer; }
+  button.go:disabled { opacity:.5; }
+  button.sub { background:#fff; border:1px solid var(--line); border-radius:6px; padding:7px 12px; font:inherit; cursor:pointer; }
+  label.chk { display:flex; gap:4px; align-items:center; color:var(--sub); white-space:nowrap; }
+  .summary { display:flex; gap:10px; margin:14px 0; flex-wrap:wrap; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:9px 15px; min-width:130px; }
+  .stat b { display:block; font-size:19px; }
+  .stat span { color:var(--sub); font-size:12px; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); }
+  th, td { padding:8px; border-bottom:1px solid var(--line); text-align:right; vertical-align:middle; }
+  th { background:#fafbfc; cursor:pointer; white-space:nowrap; user-select:none; font-size:13px; }
+  th.l, td.l { text-align:left; }
+  td img { width:176px; border-radius:6px; display:block; }
+  td a, .card a { color:var(--text); text-decoration:none; font-weight:600; }
+  td a:hover, .card a:hover { text-decoration:underline; }
+  .ch { color:var(--sub); font-size:12px; margin-top:3px; font-weight:400; }
+  .g { display:inline-block; color:#fff; border-radius:4px; padding:2px 7px; font-size:12px; font-weight:700; min-width:58px; text-align:center; }
+  .g.Great{background:var(--great)} .g.Good{background:var(--good)} .g.Normal{background:var(--normal)} .g.Bad{background:var(--bad)} .g.Worst{background:var(--worst)} .g.none{background:#ccd}
+  .gsub { font-size:11px; color:var(--sub); margin-top:3px; white-space:nowrap; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; display:flex; flex-direction:column; }
+  .card img { width:100%; aspect-ratio:16/9; object-fit:cover; display:block; background:#dde; }
+  .card .t { padding:8px 10px 4px; font-size:13px; line-height:1.35; }
+  .card .m { padding:0 10px 10px; font-size:12px; color:var(--sub); line-height:1.6; }
+  .card .gs { display:flex; gap:6px; padding:0 10px 6px; flex-wrap:wrap; font-size:11px; color:var(--sub); align-items:center; }
+  .msg { padding:30px; text-align:center; color:var(--sub); }
+  .err { color:var(--accent); }
+  .help { color:var(--sub); font-size:12px; margin:4px 2px 8px; line-height:1.6; }
+  .kwsec { margin-top:28px; }
+  .kwsec h3 { margin:0 0 4px; font-size:17px; }
+  .kwsec .kwmeta { color:var(--sub); font-size:13px; margin-bottom:10px; }
+  #criteria { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:8px; }
+  #criteria table { width:auto; border:0; }
+  #criteria td, #criteria th { border:0; padding:3px 8px; text-align:center; cursor:default; background:none; }
+  .nothumb { width:176px; aspect-ratio:16/9; background:#dde; border-radius:6px; }
+  /* 휴대폰 화면 */
+  @media (max-width: 700px) {
+    header { flex-wrap:wrap; gap:6px 12px; padding:10px 12px; }
+    header h1 { font-size:15px; }
+    .tabs { display:flex; overflow-x:auto; width:100%; order:3; }
+    .tabs button { font-size:14px; padding:6px 8px; white-space:nowrap; flex:none; }
+    #btnCriteria { padding:4px 8px; font-size:12px; }
+    #quota { width:100%; margin:0; order:4; font-size:11px; }
+    main { padding:10px 10px 40px; }
+    .bar { padding:10px; gap:6px; }
+    .bar select { flex:1 1 calc(50% - 6px); min-width:0; }
+    input[type=text] { min-width:0; width:100%; flex:1 1 100%; font-size:16px; }
+    textarea { font-size:16px; }
+    button.go { flex:1 1 100%; padding:11px; }
+    .bar label.chk { flex:1 1 calc(50% - 6px); white-space:normal; }
+    .bar label.chk select { flex:1; }
+    .stat { min-width:0; flex:1 1 calc(50% - 10px); padding:7px 10px; }
+    .stat b { font-size:16px; }
+    .grid { grid-template-columns:1fr; gap:12px; }
+    .card .t { font-size:14px; }
+    #searchOut table, #criteria table { display:block; overflow-x:auto; }
+    td img, .nothumb { width:120px; }
+    #criteria input[type=number] { width:56px; }
+    .hide-m { display:none; }
+    button.sub { padding:6px 9px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>유튜브 검색 도구</h1>
+  <div class="tabs">
+    <button data-tab="search" class="on">키워드 검색</button>
+    <button data-tab="compare">문구 비교</button>
+    <button data-tab="hot">핫 비디오</button>
+    <button data-tab="steady">스테디셀러</button>
+  </div>
+  <button class="sub" id="btnCriteria" style="background:none;color:#aab;border-color:#444">등급 기준</button>
+  <div id="quota"></div>
+</header>
+<main>
+  <div id="criteria" hidden>
+    <b>등급 기준</b>
+    <div style="margin:8px 0">기여도 계산 방식 <select id="critMode"><option value="new">개선 방식: 그 채널 일반 영상(쇼츠는 쇼츠끼리) 최근 50개 조회수 중앙값과 비교</option><option value="vt">뷰트랩 방식: 채널 총조회수 ÷ 영상 수와 비교 + 조회수 상한</option></select></div>
+    <div class="help">뷰트랩 197개 영상의 실제 값과 대조해 맞춘 기준입니다. 아래 숫자 '이상'이면 그 등급. 바꾸면 이 PC에 저장됩니다.<br>
+    · 기여도 = 조회수 ÷ 채널 평균 조회수(채널 총조회수 ÷ 총 영상 수) — 뷰트랩과 계산식 동일, 등급 경계 197개 중 오차 0<br>
+    · 성과도 지수 = 조회수 ÷ 구독자<sup>0.85</sup> — 구독자가 많을수록 기준이 덜 오름(뷰트랩 대조 116개 중 1개 오차). 화면의 '배'는 조회수 ÷ 구독자<br>
+    · 뷰트랩 방식에서만: 조회수가 적으면 등급 상한(3천 미만 Worst, 5천 미만 최대 Bad, 1만 미만 최대 Normal)<br>
+   </div>
+    <table><tr><th></th><th><span class="g Great">Great</span></th><th><span class="g Good">Good</span></th><th><span class="g Normal">Normal</span></th><th><span class="g Bad">Bad</span></th><th><span class="g Worst">Worst</span></th></tr>
+      <tr><th>기여도(배) · 뷰트랩 방식</th><td><input type="number" step="0.1" data-c="contrib" data-i="0"></td><td><input type="number" step="0.1" data-c="contrib" data-i="1"></td><td><input type="number" step="0.1" data-c="contrib" data-i="2"></td><td><input type="number" step="0.1" data-c="contrib" data-i="3"></td><td>그 아래</td></tr>
+      <tr><th>성과도 지수</th><td><input type="number" step="0.1" data-c="perf" data-i="0"></td><td><input type="number" step="0.1" data-c="perf" data-i="1"></td><td><input type="number" step="0.1" data-c="perf" data-i="2"></td><td><input type="number" step="0.1" data-c="perf" data-i="3"></td><td>그 아래</td></tr>
+      <tr><th>기여도(배) · 개선 방식</th><td><input type="number" step="0.1" data-c="contrib2" data-i="0"></td><td><input type="number" step="0.1" data-c="contrib2" data-i="1"></td><td><input type="number" step="0.1" data-c="contrib2" data-i="2"></td><td><input type="number" step="0.1" data-c="contrib2" data-i="3"></td><td>그 아래</td></tr>
+      <tr><th>조회수 상한 · 뷰트랩 방식만</th><td></td><td>제한 없음 ≥</td><td><input type="number" step="1000" data-c="caps" data-i="2"> 미만은 최대 Normal</td><td><input type="number" step="1000" data-c="caps" data-i="1"> 미만은 최대 Bad</td><td><input type="number" step="1000" data-c="caps" data-i="0"> 미만은 Worst</td></tr>
+    </table>
+    <div class="help">개선 방식에서는 조회수로 등급을 깎지 않고, <input type="number" step="1000" data-c="small" style="width:90px"> 회 미만 영상에 '표본 적음'만 표시합니다. 개선 방식의 기준값은 중앙값이라 뷰트랩 평균보다 절반쯤 낮게 나와서, 경계를 3·1.5·0.75배로 잡았습니다(창고 영상 144개 대조 시 Good 비율이 뷰트랩 방식과 비슷). 하루에 수십 개씩 올리는 방송사처럼 7일 지난 영상을 못 찾은 채널은 뷰트랩 방식 값으로 대신하고 '채널 평균'으로 표시합니다.<br>
+    스테디셀러: 올린 지 1년 넘은 영상 중 최근 하루 증가가 <input type="number" step="10" data-c="steadyMin" style="width:70px"> 회 이상이고, 채널 기준 조회수의 <input type="number" step="0.1" data-c="steadyPct" style="width:60px"> % 이상을 매일 버는 영상</div>
+    <div class="help">Great 칸을 비워 두면 Great 등급을 쓰지 않습니다(뷰트랩에서 '매우 좋음'은 197개 중 1개뿐이라 기준을 못 찾았습니다).</div>
+    <button class="sub" id="btnReset">기본값으로</button>
+  </div>
+
+  <!-- 키워드 검색 -->
+  <section id="tab-search">
+    <div class="bar">
+      <input type="text" id="q" placeholder="검색어 (예: 예적금 이자)">
+      <select id="period">
+        <option value="7">최근 1주</option><option value="30">최근 1달</option>
+        <option value="90">최근 3달</option><option value="180">최근 6달</option>
+        <option value="365">최근 1년</option><option value="all" selected>전체 기간</option>
+      </select>
+      <select id="order">
+        <option value="relevance">관련도순 검색</option><option value="viewCount">조회수순 검색</option><option value="date">최신순 검색</option>
+      </select>
+      <select id="length">
+        <option value="any">길이 전체</option><option value="medium">4~20분</option><option value="long">20분 이상</option><option value="short">4분 미만</option>
+      </select>
+      <select id="pages" title="많이 가져올수록 API 사용량이 늘어납니다">
+        <option value="1">50개</option><option value="2">100개</option><option value="4">200개</option>
+      </select>
+      <label class="chk" title="유튜브 API는 한 번 검색에 결과가 적고 큰 채널 위주라, 핵심어로 관련도·최신·조회수순을 더 검색하고 내 영상 창고에서도 찾습니다 (사용량 약 5배)"><input type="checkbox" id="wide" checked> 넓게 검색</label>
+      <button class="go" id="btnSearch">검색</button>
+    </div>
+    <div class="bar">
+      <select id="titleMode"><option value="any">제목에 단어 하나라도</option><option value="all">제목에 모든 단어</option><option value="none">제목 상관없음</option></select>
+      <label class="chk"><input type="checkbox" id="noShorts" checked> 쇼츠 빼기</label>
+      <label class="chk">기여도 <select id="minContrib"></select></label>
+      <select id="gradeJoin" title="기여도·성과도 조건을 둘 다 만족(그리고) / 하나만 만족(또는)"><option value="and">그리고</option><option value="or">또는</option></select>
+      <label class="chk">성과도 <select id="minRatio"></select></label>
+      <label class="chk">조회수 <select id="minViews"><option value="0">전체</option><option value="10000">1만 이상</option><option value="50000">5만 이상</option><option value="100000">10만 이상</option><option value="500000">50만 이상</option></select></label>
+      <label class="chk">구독자 <select id="maxSubs"><option value="0">전체</option><option value="10000">1만 이하</option><option value="100000">10만 이하</option><option value="500000">50만 이하</option></select></label>
+      <span style="margin-left:auto"><select id="view"><option value="grid">썸네일로 보기</option><option value="table">표로 보기</option></select></span>
+    </div>
+    <div class="bar presets"><b style="margin-right:4px">빠른 필터</b>
+      <button class="sub" data-preset="all">전체</button>
+      <button class="sub" data-preset="bothGood">기여도·성과도 둘 다 Good</button>
+      <button class="sub" data-preset="anyGood">둘 중 하나라도 Good</button>
+      <button class="sub" data-preset="contribGood">기여도 Good</button>
+      <button class="sub" data-preset="perfGood">성과도 Good</button>
+      <button class="sub" data-preset="bpt">BPT 1단계 (둘 다 Good + 5만회↑ + 구독 10만↓)</button>
+    </div>
+    <div class="help">BPT 1단계 필터: 기여도·성과도 Good 이상 + 조회수 5만 이상 (+ 구독자 10만 이하). 같은 조건 검색은 12시간 동안 저장된 결과를 씁니다.</div>
+    <div id="searchOut"></div>
+  </section>
+
+  <!-- 핫 비디오 -->
+  <section id="tab-hot" hidden>
+    <div class="bar">
+      <select id="hmode"><option value="field">내 분야 급상승 (키워드)</option><option value="trend">유튜브 인기 급상승 (공식)</option></select>
+      <span id="hfieldOpts" style="display:contents">
+        <select id="hdays"><option value="1">최근 1일</option><option value="2" selected>최근 2일</option><option value="3">최근 3일</option><option value="7">최근 7일</option></select>
+      </span>
+      <span id="htrendOpts" style="display:none">
+        <select id="hcat"><option value="0">전체</option><option value="25">뉴스/정치</option><option value="22">인물/블로그</option><option value="27">교육</option><option value="24">엔터테인먼트</option><option value="26">노하우/스타일</option><option value="28">과학기술</option><option value="17">스포츠</option><option value="20">게임</option></select>
+      </span>
+      <button class="go" id="btnHot">불러오기</button>
+      <label class="chk"><input type="checkbox" id="hnoShorts"> 쇼츠 빼기</label>
+      <select id="hlevel" title="걸러 보기"><option value="strict">엄격: 기여도·성과도 둘 다 Good + 조회 1만↑ (상위 20개)</option><option value="normal">보통: 하나라도 Good + 조회 1만↑</option><option value="all">전체</option></select>
+    </div>
+    <div class="bar" id="hkwBar" style="display:block">
+      <textarea id="hkws" style="min-height:70px" placeholder="내 분야 키워드를 한 줄에 하나씩 (최대 10개, 1개당 사용량 약 100)"></textarea>
+    </div>
+    <div class="help">내 분야 급상승: 키워드마다 최근 며칠 안에 올라온 영상을 조회수순으로 모아, '급상승 지수'(하루 조회수 ÷ 채널 평균의 1.3%)가 큰 순서로 보여줍니다. 유튜브 인기 급상승: 유튜브 공식 한국 인기 급상승 목록(사용량 거의 없음). 같은 날 같은 조건은 저장된 결과를 다시 씁니다.</div>
+    <div id="hotOut"></div>
+  </section>
+
+  <!-- 스테디셀러 -->
+  <section id="tab-steady" hidden>
+    <div class="bar">
+      <select id="sage"><option value="180">올린 지 6달 이상</option><option value="365" selected>올린 지 1년 이상</option><option value="730">올린 지 2년 이상</option></select>
+      <input type="text" id="skw" placeholder="제목에 들어간 단어로 좁히기 (비워 두면 전체)" style="min-width:260px">
+      <button class="go" id="btnSteady">불러오기</button>
+      <label class="chk"><input type="checkbox" id="snoShorts"> 쇼츠 빼기</label>
+      <label class="chk"><input type="checkbox" id="sonly" checked> 스테디셀러 기준 넘는 것만</label>
+    </div>
+    <div class="help">내 영상 창고(검색·핫 비디오로 한 번이라도 본 영상)를 매일 다시 재서, 오래됐는데 지금도 조회수가 오르는 영상을 찾습니다. '최근 하루 증가'는 약 7일 전 기록과 비교한 값이라 기록이 쌓일수록 정확해집니다. 스테디셀러 기준은 '등급 기준'에서 바꿀 수 있습니다.</div>
+    <div id="steadyOut"></div>
+  </section>
+
+  <!-- 문구 비교 -->
+  <section id="tab-compare" hidden>
+    <div class="bar" style="display:block">
+      <textarea id="kws" placeholder="비교할 문구를 한 줄에 하나씩 (최대 10개)&#10;예적금 이자&#10;파킹통장&#10;적금 풍차돌리기"></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap">
+        <select id="cperiod">
+          <option value="30">최근 1달</option><option value="90" selected>최근 3달</option>
+          <option value="180">최근 6달</option><option value="365">최근 1년</option><option value="all">전체 기간</option>
+        </select>
+        <select id="ctop"><option value="10">상위 10개</option><option value="20" selected>상위 20개</option><option value="50">상위 50개</option></select>
+        <select id="ctitleMode"><option value="any">제목에 단어 하나라도</option><option value="all">제목에 모든 단어</option><option value="none">제목 상관없음</option></select>
+        <label class="chk"><input type="checkbox" id="cnoShorts"> 쇼츠 빼기</label>
+        <label class="chk">기여도 <select id="cminContrib"></select></label>
+        <select id="cgradeJoin" title="기여도·성과도 조건을 둘 다 만족(그리고) / 하나만 만족(또는)"><option value="and">그리고</option><option value="or">또는</option></select>
+        <label class="chk">성과도 <select id="cminRatio"></select></label>
+        <button class="go" id="btnCompare">비교</button>
+        <span class="help" style="margin:0">문구 1개당 사용량 약 100~200 (하루 한도 10,000)</span>
+      </div>
+    </div>
+    <div id="compareOut"></div>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = n => n == null ? "-" : n >= 1e8 ? (n/1e8).toFixed(1).replace(/\.0$/,"") + "억" : n >= 1e4 ? (n/1e4).toFixed(1).replace(/\.0$/,"") + "만" : Math.round(n).toLocaleString();
+const dur = s => s >= 3600 ? `${Math.floor(s/3600)}:${String(Math.floor(s%3600/60)).padStart(2,"0")}:${String(s%60).padStart(2,"0")}` : `${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`;
+const yt = id => `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`;
+const GRADES = ["Great", "Good", "Normal", "Bad", "Worst"];
+
+// ----- 등급 기준 (임시값, 화면에서 수정 가능) -----
+const DEFAULT_CRIT = { mode: "new", contrib: [null, 2, 1, 0.5], contrib2: [null, 3, 1.5, 0.75], perf: [null, 9.2, 4.37, 2.24], caps: [3000, 5000, 10000], expo: [10, 3, 1, 0.5], small: 5000, steadyMin: 50, steadyPct: 0.5 };
+let CRIT = { ...structuredClone(DEFAULT_CRIT), ...(JSON.parse(localStorage.getItem("crit2") || "null") || {}) };
+const EXPO = ["매우 높음", "높음", "보통", "낮음", "매우 낮음"];
+function rateIdx(c, x) { for (let i = 0; i < 4; i++) if (c[i] != null && c[i] !== "" && x >= c[i]) return i; return 4; }
+function capIdx(v) { const c = CRIT.caps; return v < c[0] ? 4 : v < c[1] ? 3 : v < c[2] ? 2 : 0; }
+const VT = () => CRIT.mode === "vt";
+// 기여도: 개선 방식은 채널 최근 일반 영상 중앙값 대비(contrib2), 기준값을 못 구한 채널·뷰트랩 방식은 채널 평균 대비(contrib)
+function cinfo(x) { return VT() || x.contrib2 == null ? { v: x.contrib, c: CRIT.contrib, avg: true } : { v: x.contrib2, c: CRIT.contrib2, avg: false }; }
+function cgrade(x) { const i = cinfo(x); if (i.v == null) return null; const r = rateIdx(i.c, i.v); return GRADES[VT() ? Math.max(r, capIdx(x.views)) : r]; }
+function pgrade(x) { if (x.perfIdx == null) return null; const r = rateIdx(CRIT.perf, x.perfIdx); return GRADES[VT() ? Math.max(r, capIdx(x.views)) : r]; }
+const prep = list => { list.forEach(x => { x.cv = cinfo(x).v; x.sIdx = steadyIdx(x); }); return list; };
+const baseTxt = x => { const i = cinfo(x); return i.avg ? `채널 평균 ${num(x.chAvg)}` : `채널 기준 ${num(x.base)}${x.baseKind === "short" ? "(쇼츠)" : ""}`; };
+const smallTag = x => !VT() && x.views < CRIT.small ? ` <span class="g none" style="min-width:0" title="조회수가 적어 비율이 크게 흔들릴 수 있음">표본 적음</span>` : "";
+const pBadge = x => x.subs == null ? `<span class="g none">구독 비공개</span>` : badgeG(pgrade(x));
+// 스테디셀러 지수 = 최근 하루 증가 ÷ 채널 기준 조회수 × 100 (평소 영상 하나가 평생 버는 조회수의 몇 %를 매일 버는지)
+function steadyIdx(x) { const b = x.base || x.chAvg; return x.recentDaily != null && b ? x.recentDaily / b * 100 : null; }
+const isSteady = x => x.age >= 365 && x.recentDaily >= CRIT.steadyMin && steadyIdx(x) >= CRIT.steadyPct;
+const steadyTag = x => isSteady(x) ? ` <span class="g Great" style="min-width:0" title="올린 지 ${Math.floor(x.age / 365)}년 넘었는데 최근 하루 ${num(x.recentDaily)}회씩 오르는 중 (${x.recentDays}일 기록)">스테디셀러</span>` : "";
+const grade = (kind, x) => kind === "contrib" ? cgrade(x) : pgrade(x);
+const rank = g => g == null ? 9 : GRADES.indexOf(g);
+const badgeG = g => g ? `<span class="g ${g}">${g}</span>` : `<span class="g none">-</span>`;
+function expoInfo(x) {
+  if (rank(cgrade(x)) > 2 && rank(pgrade(x)) > 2) return { html: `<span class="g none" title="기여도·성과도가 모두 Normal 미만이라 분석하지 않음">-</span>`, idx: 9 };
+  if (x.expo == null) return { html: `<span class="g none" title="조회수 기록이 없어 아직 계산 못 함. 6시간 뒤 '노출확률 갱신'을 누르면 계산됩니다">기록 필요</span>`, idx: 8 };
+  const i = rateIdx(CRIT.expo, x.expo);
+  return { html: `<span class="g ${GRADES[i]}" title="하루 약 ${num(x.expoDaily)}회 증가 · 기준의 ${x.expo}배${x.expoEst ? " · 올린 지 얼마 안 돼 전체 평균으로 추정" : " · " + x.expoSince + " 이후 증가량"}">${EXPO[i]}${x.expoEst ? "*" : ""}</span>`, idx: i };
+}
+function fillCrit() { $("#critMode").value = CRIT.mode; document.querySelectorAll("#criteria input").forEach(i => { const c = CRIT[i.dataset.c]; const v = i.dataset.i == null ? c : c[+i.dataset.i]; i.value = v ?? ""; }); }
+const saveCrit = () => { localStorage.setItem("crit2", JSON.stringify(CRIT)); rerender(); };
+document.querySelectorAll("#criteria input").forEach(i => i.onchange = () => { const v = i.value === "" ? null : +i.value; if (i.dataset.i == null) CRIT[i.dataset.c] = v; else CRIT[i.dataset.c][+i.dataset.i] = v; saveCrit(); });
+$("#critMode").onchange = () => { CRIT.mode = $("#critMode").value; saveCrit(); };
+$("#btnReset").onclick = () => { CRIT = structuredClone(DEFAULT_CRIT); localStorage.removeItem("crit2"); fillCrit(); rerender(); };
+$("#btnCriteria").onclick = () => $("#criteria").hidden = !$("#criteria").hidden;
+fillCrit();
+for (const s of ["#minContrib", "#minRatio", "#cminContrib", "#cminRatio"]) $(s).innerHTML = `<option value="9">전체</option>` + GRADES.slice(0, 3).map((g, i) => `<option value="${i}">${g} 이상</option>`).join("");
+
+function showQuota(q) { if (q) $("#quota").textContent = `오늘 API 사용량 약 ${q.used.toLocaleString()} / 10,000`; }
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
+  $("#tab-search").hidden = b.dataset.tab !== "search";
+  $("#tab-compare").hidden = b.dataset.tab !== "compare";
+  $("#tab-hot").hidden = b.dataset.tab !== "hot";
+  $("#tab-steady").hidden = b.dataset.tab !== "steady";
+});
+async function api(path) {
+  const r = await fetch(path); const d = await r.json();
+  if (d.quota) showQuota(d.quota);
+  if (!r.ok || d.error) throw new Error(d.error || "오류");
+  return d;
+}
+const titleHas = (title, kw, mode) => { if (mode === "none") return true; const t = title.replace(/\s+/g, "").toLowerCase(); const w = kw.split(/\s+/).filter(Boolean).map(x => x.toLowerCase()); return mode === "all" ? w.every(x => t.includes(x)) : w.some(x => t.includes(x)); };
+
+// ----- 영상 카드 / 표 (두 탭 공용) -----
+function card(x) {
+  return `<div class="card">
+    <a href="${yt(x.id)}" target="_blank">${x.thumb ? `<img src="${esc(x.thumb)}" loading="lazy">` : `<img alt="">`}</a>
+    <div class="t"><a href="${yt(x.id)}" target="_blank">${esc(x.title)}</a></div>
+    <div class="gs"><span style="white-space:nowrap">기여도 ${badgeG(cgrade(x))} ${cinfo(x).v ?? "-"}배</span><span style="white-space:nowrap">성과도 ${pBadge(x)} ${x.ratio ?? "-"}배</span>${smallTag(x)}${steadyTag(x)}</div>
+    <div class="m">${esc(x.channel)} · 구독 ${num(x.subs)}<br>조회 <b style="color:var(--text)">${num(x.views)}</b> (하루 ${num(x.perDay)}${x.recentDaily != null ? ` · 최근 하루 +${num(x.recentDaily)}` : ""}) · ${baseTxt(x)} · ${x.published} · ${x.short ? "쇼츠" : dur(x.duration)}</div>
+  </div>`;
+}
+const COLS = [["thumb","썸네일",0],["title","제목 / 채널",0],["views","조회수",1],["cv","기여도",1],["perfIdx","성과도",1],["subs","구독자",1],["perDay","하루 평균",1],["comments","댓글",1],["published","업로드",1],["duration","길이",1]];
+function table(v, sk, sd) {
+  return `<table><thead><tr>` + COLS.map(([k,t,s]) => `<th class="${k==="title"||k==="thumb"?"l":""}" ${s?`data-k="${k}"`:""}>${t}${sk===k?(sd?" ▼":" ▲"):""}</th>`).join("") + `</tr></thead><tbody>` +
+    v.map(x => `<tr>
+      <td class="l"><a href="${yt(x.id)}" target="_blank">${x.thumb ? `<img src="${esc(x.thumb)}" loading="lazy">` : `<div class="nothumb"></div>`}</a></td>
+      <td class="l"><a href="${yt(x.id)}" target="_blank">${esc(x.title)}</a>${smallTag(x)}${steadyTag(x)}<div class="ch">${esc(x.channel)} · 구독 ${num(x.subs)}</div></td>
+      <td><b>${num(x.views)}</b></td>
+      <td>${badgeG(cgrade(x))}<div class="gsub">${cinfo(x).v ?? "-"}배 · ${baseTxt(x)}</div></td>
+      <td>${pBadge(x)}<div class="gsub">${x.ratio ?? "-"}배</div></td>
+      <td>${num(x.subs)}</td>
+      <td>${num(x.perDay)}</td><td>${num(x.comments)}</td><td>${x.published}</td><td>${x.short ? "쇼츠" : dur(x.duration)}</td>
+    </tr>`).join("") + `</tbody></table>`;
+}
+function gradeStats(v) {
+  const good = v.filter(x => rank(cgrade(x)) <= 1 && rank(pgrade(x)) <= 1).length;
+  return { good, total: v.reduce((s, x) => s + x.views, 0) };
+}
+
+// ----- 키워드 검색 -----
+let videos = [], lastQ = "", lastCore = null, lastCached = false, sortKey = "views", sortDesc = true;
+async function doSearch() {
+  const q = $("#q").value.trim(); if (!q) return;
+  const p = new URLSearchParams({ q, period: $("#period").value, order: $("#order").value, length: $("#length").value, pages: $("#pages").value, wide: $("#wide").checked ? "1" : "0" });
+  $("#btnSearch").disabled = true; $("#searchOut").innerHTML = `<div class="msg">검색 중… 처음 보는 채널은 평균 조회수를 계산하느라 10~30초 걸립니다</div>`;
+  try { const d = await api("/api/search?" + p); videos = d.videos; lastQ = d.core || q; lastCore = d.core; lastCached = d.cached; renderSearch(); }
+  catch (e) { $("#searchOut").innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+  finally { $("#btnSearch").disabled = false; }
+}
+function gradePass(x, mc, mr, join) {
+  const c = mc === 9 || rank(cgrade(x)) <= mc, p = mr === 9 || rank(pgrade(x)) <= mr;
+  if (mc === 9 && mr === 9) return true;
+  if (join === "or") return (mc !== 9 && c) || (mr !== 9 && p);
+  return c && p;
+}
+function filtered() {
+  const mc = +$("#minContrib").value, mr = +$("#minRatio").value, me = 9, mv = +$("#minViews").value, ms = +$("#maxSubs").value;
+  let v = videos.filter(x =>
+    titleHas(x.title, lastQ, $("#titleMode").value) &&
+    !($("#noShorts").checked && x.short) &&
+    gradePass(x, mc, mr, $("#gradeJoin").value) &&
+    (me === 9 || expoInfo(x).idx <= me) &&
+    x.views >= mv && (!ms || (x.subs != null && x.subs <= ms)));
+  prep(v); const k = sortKey;
+  return v.sort((a, b) => { const A = a[k], B = b[k]; if (A == null || B == null) return (A == null) - (B == null); return (A > B ? 1 : A < B ? -1 : 0) * (sortDesc ? -1 : 1); });
+}
+function renderSearch() {
+  if (!videos.length) { $("#searchOut").innerHTML = `<div class="msg">결과가 없습니다.</div>`; return; }
+  const v = filtered(), st = gradeStats(v);
+  let h = `<div class="summary">
+    ${lastCore ? `<div class="stat"><span>넓게 검색에 쓴 핵심어</span><b>${esc(lastCore)}</b></div>` : ""}
+    <div class="stat"><span>조건에 맞는 영상</span><b>${v.length}개 <small style="font-size:12px;color:var(--sub)">/ 검색 ${videos.length}개</small></b></div>
+    <div class="stat"><span>조회수 합계</span><b>${num(st.total)}</b></div>
+    <div class="stat"><span>평균 조회수</span><b>${num(v.length ? st.total / v.length : 0)}</b></div>
+    <div class="stat"><span>기여도·성과도 모두 Good 이상</span><b>${st.good}개</b></div>
+    ${lastCached ? `<div class="stat"><span>저장된 결과 사용</span><b>사용량 0</b></div>` : ""}
+  </div>
+  <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;align-items:center">정렬 <span class="help hide-m" style="margin:0">(한 번 더 누르면 반대 순서)</span>: ${[["views","조회수"],["cv","기여도"],["perfIdx","성과도"],["subs","구독자"],["perDay","하루 평균"],["published","최신"]].map(([k,t]) => `<button class="sub" data-sort="${k}" style="${sortKey===k?"border-color:var(--accent);color:var(--accent)":""}">${t}${sortKey===k?(sortDesc?" ▼":" ▲"):""}</button>`).join("")}</div>`;
+  if (!v.length) h += `<div class="msg">조건에 맞는 영상이 없습니다. 위쪽 거르기 조건을 풀어 보세요.</div>`;
+  else h += $("#view").value === "grid" ? `<div class="grid">${v.map(card).join("")}</div>` : table(v, sortKey, sortDesc);
+  $("#searchOut").innerHTML = h;
+  const setSort = k => { if (sortKey === k) sortDesc = !sortDesc; else { sortKey = k; sortDesc = true; } renderSearch(); };
+  document.querySelectorAll("#searchOut th[data-k]").forEach(th => th.onclick = () => setSort(th.dataset.k));
+  document.querySelectorAll("#searchOut [data-sort]").forEach(b => b.onclick = () => setSort(b.dataset.sort));
+}
+$("#btnSearch").onclick = doSearch;
+$("#q").onkeydown = e => { if (e.key === "Enter") doSearch(); };
+const SFILT = ["#period", "#wide", "#titleMode", "#noShorts", "#minContrib", "#gradeJoin", "#minRatio", "#minViews", "#maxSubs", "#view"];
+const CFILT = ["#cperiod", "#ctop", "#ctitleMode", "#cnoShorts", "#cminContrib", "#cgradeJoin", "#cminRatio"];
+function saveFilters() { const o = {}; [...SFILT, ...CFILT].forEach(s => { const e = $(s); o[s] = e.type === "checkbox" ? e.checked : e.value; }); localStorage.setItem("filters", JSON.stringify(o)); }
+function loadFilters() { const o = JSON.parse(localStorage.getItem("filters") || "{}"); for (const [s, v] of Object.entries(o)) { const e = $(s); if (!e) continue; if (e.type === "checkbox") e.checked = v; else e.value = v; } }
+loadFilters();
+SFILT.forEach(s => $(s).onchange = () => { saveFilters(); markPreset(); if (videos.length) renderSearch(); });
+const PRESETS = {
+  all:         { "#minContrib": "9", "#minRatio": "9", "#gradeJoin": "and", "#minViews": "0", "#maxSubs": "0" },
+  bothGood:    { "#minContrib": "1", "#minRatio": "1", "#gradeJoin": "and", "#minViews": "0", "#maxSubs": "0" },
+  anyGood:     { "#minContrib": "1", "#minRatio": "1", "#gradeJoin": "or",  "#minViews": "0", "#maxSubs": "0" },
+  contribGood: { "#minContrib": "1", "#minRatio": "9", "#gradeJoin": "and", "#minViews": "0", "#maxSubs": "0" },
+  perfGood:    { "#minContrib": "9", "#minRatio": "1", "#gradeJoin": "and", "#minViews": "0", "#maxSubs": "0" },
+  bpt:         { "#minContrib": "1", "#minRatio": "1", "#gradeJoin": "and", "#minViews": "50000", "#maxSubs": "100000" },
+};
+function markPreset() {
+  document.querySelectorAll("[data-preset]").forEach(b => {
+    const on = Object.entries(PRESETS[b.dataset.preset]).every(([s, v]) => $(s).value === v);
+    b.style.borderColor = on ? "var(--accent)" : ""; b.style.color = on ? "var(--accent)" : ""; b.style.fontWeight = on ? "700" : "";
+  });
+}
+document.querySelectorAll("[data-preset]").forEach(b => b.onclick = () => {
+  for (const [s, v] of Object.entries(PRESETS[b.dataset.preset])) $(s).value = v;
+  saveFilters(); markPreset(); if (videos.length) renderSearch();
+});
+markPreset();
+
+// ----- 문구 비교 -----
+let cmp = null;
+async function doCompare() {
+  const q = $("#kws").value.trim(); if (!q) return;
+  $("#btnCompare").disabled = true; $("#compareOut").innerHTML = `<div class="msg">비교 중… (문구가 많으면 1분 넘게 걸릴 수 있습니다)</div>`;
+  try {
+    cmp = await api("/api/compare?" + new URLSearchParams({ q, period: $("#cperiod").value, top: "50",
+      titleMode: $("#ctitleMode").value, noShorts: $("#cnoShorts").checked ? "1" : "0" }));
+    renderCompare();
+  } catch (e) { $("#compareOut").innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+  finally { $("#btnCompare").disabled = false; }
+}
+function renderCompare() {
+  if (!cmp) return;
+  const mc = +$("#cminContrib").value, mr = +$("#cminRatio").value, join = $("#cgradeJoin").value, top = +$("#ctop").value;
+  cmp.rows.forEach(r => prep(r.videos));
+  const rows = cmp.rows.map(r => {
+    const vids = r.videos.filter(x => gradePass(x, mc, mr, join)).sort((a, b) => b.views - a.views).slice(0, top);
+    const total = vids.reduce((s, x) => s + x.views, 0);
+    return { ...r, videos: vids, count: vids.length, total, avg: vids.length ? Math.round(total / vids.length) : 0 };
+  }).sort((a, b) => b.total - a.total), max = Math.max(...rows.map(r => r.total), 1);
+  const gtxt = (mc === 9 && mr === 9) ? "" : ` · 등급 조건: ${[mc !== 9 ? "기여도 " + GRADES[mc] + " 이상" : "", mr !== 9 ? "성과도 " + GRADES[mr] + " 이상" : ""].filter(Boolean).join(join === "or" ? " 또는 " : " 그리고 ")}`;
+  let h = `<table style="margin-top:14px"><thead><tr>
+    <th class="l">순위</th><th class="l">문구</th><th class="l" style="width:38%">조회수 합계</th><th>영상 수</th><th>평균</th><th>둘 다 Good 이상</th></tr></thead><tbody>` +
+    rows.map((r, i) => `<tr><td class="l">${i + 1}</td><td class="l"><a href="#kw${i}"><b>${esc(r.keyword)}</b></a></td>
+      <td class="l"><div style="display:flex;align-items:center;gap:8px"><div style="height:14px;border-radius:3px;background:var(--accent);width:${Math.max(r.total / max * 85, 1)}%"></div><b style="white-space:nowrap">${num(r.total)}</b></div></td>
+      <td>${r.count}</td><td>${num(r.avg)}</td><td>${gradeStats(r.videos).good}</td></tr>`).join("") +
+    `</tbody></table><div class="help">관련도순 검색 50개 중 ${$("#ctitleMode").selectedOptions[0].text} 조건에 맞는 영상의 조회수 상위 ${top}개 기준${gtxt}. 문구를 누르면 아래 영상 목록으로 이동합니다.</div>`;
+  h += rows.map((r, i) => `<div class="kwsec" id="kw${i}">
+    <h3>${i + 1}. ${esc(r.keyword)}</h3>
+    <div class="kwmeta">조회수 합계 ${num(r.total)} · 영상 ${r.count}개 · 기여도·성과도 모두 Good 이상 ${gradeStats(r.videos).good}개</div>
+    ${r.videos.length ? `<div class="grid">${r.videos.map(card).join("")}</div>` : `<div class="msg">해당 영상이 없습니다.</div>`}
+  </div>`).join("");
+  $("#compareOut").innerHTML = h;
+}
+$("#btnCompare").onclick = doCompare;
+
+// ----- 핫 비디오 -----
+let hot = [], hotKey = "rise", hotDesc = true;
+// 급상승 지수 = 하루 조회수 ÷ (채널 평균 × 1.3%). 조회수 3천 미만은 채널 평균이 작아 숫자만 커지므로 빼낸다(뷰트랩 등급 규칙과 같음)
+const riseOf = x => x.chAvg && x.views >= CRIT.caps[0] ? x.perDay / (x.chAvg * 0.013) : null;
+function syncHotMode() { const f = $("#hmode").value === "field"; $("#hfieldOpts").style.display = f ? "contents" : "none"; $("#htrendOpts").style.display = f ? "none" : "contents"; $("#hkwBar").style.display = f ? "block" : "none"; }
+$("#hmode").onchange = () => { syncHotMode(); saveHot(); };
+function saveHot() { localStorage.setItem("hot", JSON.stringify({ mode: $("#hmode").value, days: $("#hdays").value, cat: $("#hcat").value, kws: $("#hkws").value, noShorts: $("#hnoShorts").checked, level: $("#hlevel").value })); }
+(() => { const o = JSON.parse(localStorage.getItem("hot") || "null") || { kws: ["재테크", "예적금", "대출 금리", "부동산", "주식"].join("\n") };
+  if (o.mode) $("#hmode").value = o.mode; if (o.days) $("#hdays").value = o.days; if (o.cat) $("#hcat").value = o.cat;
+  $("#hkws").value = o.kws ?? ""; $("#hnoShorts").checked = !!o.noShorts; $("#hlevel").value = o.level || "strict"; syncHotMode(); })();
+["#hdays", "#hcat", "#hkws"].forEach(s => $(s).addEventListener("change", saveHot));
+["#hnoShorts", "#hlevel"].forEach(s => $(s).onchange = () => { saveHot(); renderHot(); });
+async function doHot() {
+  const mode = $("#hmode").value;
+  const p = mode === "field" ? { mode, kws: $("#hkws").value, days: $("#hdays").value } : { mode, cat: $("#hcat").value };
+  $("#btnHot").disabled = true; $("#hotOut").innerHTML = `<div class="msg">불러오는 중…</div>`;
+  try { const d = await api("/api/hot?" + new URLSearchParams(p)); hot = d.videos.map(x => ({ ...x, rise: riseOf(x) })); hot.cached = d.cached; hot.day = d.day; renderHot(); }
+  catch (e) { $("#hotOut").innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+  finally { $("#btnHot").disabled = false; }
+}
+function renderHot() {
+  if (!hot.length) { if (hot.day) $("#hotOut").innerHTML = `<div class="msg">결과가 없습니다.</div>`; return; }
+  const lv = $("#hlevel").value;
+  let v = hot.filter(x => !($("#hnoShorts").checked && x.short) && (lv === "all" || (x.views >= 10000 && (lv === "strict" ? rank(cgrade(x)) <= 1 && rank(pgrade(x)) <= 1 : rank(cgrade(x)) <= 1 || rank(pgrade(x)) <= 1))));
+  prep(v); const k = hotKey; v.sort((a, b) => { const A = a[k], B = b[k]; if (A == null || B == null) return (A == null) - (B == null); return (A > B ? 1 : A < B ? -1 : 0) * (hotDesc ? -1 : 1); });
+  const total = v.length; if (lv === "strict") v = v.slice(0, 20);
+  const btns = [["rise", "급상승 지수"], ["perDay", "하루 평균"], ["views", "조회수"], ["cv", "기여도"], ["perfIdx", "성과도"], ["subs", "구독자"], ["published", "최신"]]
+    .map(([k, t]) => `<button class="sub" data-hsort="${k}" style="${hotKey===k?"border-color:var(--accent);color:var(--accent)":""}">${t}${hotKey===k?(hotDesc?" ▼":" ▲"):""}</button>`).join("");
+  $("#hotOut").innerHTML = `<div class="summary"><div class="stat"><span>${hot.day} 기준</span><b>${v.length}개</b></div>${v.length < hot.length ? `<div class="stat"><span>불러온 영상</span><b>${hot.length}개 중 ${total}개 통과</b></div>` : ""}${hot.cached ? `<div class="stat"><span>오늘 저장된 결과</span><b>사용량 0</b></div>` : ""}</div>
+    <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">정렬: ${btns}</div>
+    <div class="grid">${v.map(x => card(x).replace('<div class="gs">', `<div class="gs"><span style="white-space:nowrap">급상승 <b>${x.rise == null ? "-" : x.rise.toFixed(1) + "배"}</b></span>`)).join("")}</div>`;
+  document.querySelectorAll("[data-hsort]").forEach(b => b.onclick = () => { const k = b.dataset.hsort; if (hotKey === k) hotDesc = !hotDesc; else { hotKey = k; hotDesc = true; } renderHot(); });
+}
+$("#btnHot").onclick = doHot;
+CFILT.forEach(s => $(s).addEventListener("change", () => { saveFilters(); if (["#ctop", "#cminContrib", "#cminRatio", "#cgradeJoin"].includes(s)) renderCompare(); }));
+// ----- 스테디셀러 -----
+let steady = null, stKey = "sIdx", stDesc = true;
+async function doSteady() {
+  $("#btnSteady").disabled = true; $("#steadyOut").innerHTML = `<div class="msg">불러오는 중… 처음 보는 채널은 기준 조회수를 계산하느라 10~30초 걸립니다</div>`;
+  try { steady = await api("/api/steady?" + new URLSearchParams({ minAge: $("#sage").value })); renderSteady(); }
+  catch (e) { $("#steadyOut").innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+  finally { $("#btnSteady").disabled = false; }
+}
+function renderSteady() {
+  if (!steady) return;
+  const kw = $("#skw").value.trim();
+  let v = prep(steady.videos).filter(x => (!kw || titleHas(x.title, kw, "all")) && !($("#snoShorts").checked && x.short) && (!$("#sonly").checked || (x.recentDaily >= CRIT.steadyMin && x.sIdx >= CRIT.steadyPct)));
+  const k = stKey; v.sort((a, b) => { const A = a[k], B = b[k]; if (A == null || B == null) return (A == null) - (B == null); return (A > B ? 1 : A < B ? -1 : 0) * (stDesc ? -1 : 1); });
+  const t = steady.track || {};
+  const btns = [["sIdx", "스테디 지수"], ["recentDaily", "최근 하루 증가"], ["views", "조회수"], ["cv", "기여도"], ["published", "오래된 순"]]
+    .map(([k, tt]) => `<button class="sub" data-ssort="${k}" style="${stKey===k?"border-color:var(--accent);color:var(--accent)":""}">${tt}${stKey===k?(stDesc?" ▼":" ▲"):""}</button>`).join("");
+  $("#steadyOut").innerHTML = `<div class="summary">
+      <div class="stat"><span>스테디셀러 후보</span><b>${v.length}개</b></div>
+      <div class="stat"><span>추적 중인 오래된 영상</span><b>${(steady.tracked || 0).toLocaleString()}개</b></div>
+      <div class="stat"><span>조회수 기록</span><b style="font-size:14px">${t.first ? `${t.first} 시작 · 마지막 ${t.last}` : "아직 없음"}</b></div></div>
+    ${!v.length ? `<div class="msg">아직 후보가 없습니다. 조회수 기록이 하루 이상 쌓여야 계산되고, 7일쯤 지나야 믿을 만합니다. 검색·핫 비디오를 쓸수록 창고에 영상이 늘어납니다.</div>` : ""}
+    <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">정렬: ${btns}</div>
+    <div class="grid">${v.map(x => card(x).replace('<div class="gs">', `<div class="gs"><span style="white-space:nowrap">스테디 <b>${x.sIdx == null ? "-" : x.sIdx.toFixed(2) + "%"}</b> · 최근 하루 <b>+${num(x.recentDaily)}</b></span>`)).join("")}</div>`;
+  document.querySelectorAll("[data-ssort]").forEach(b => b.onclick = () => { const k = b.dataset.ssort; if (stKey === k) stDesc = !stDesc; else { stKey = k; stDesc = k !== "published"; } renderSteady(); });
+}
+$("#btnSteady").onclick = doSteady;
+["#skw", "#snoShorts", "#sonly"].forEach(s => $(s).addEventListener(s === "#skw" ? "input" : "change", renderSteady));
+function rerender() { if (videos.length) renderSearch(); renderCompare(); if (hot.length) renderHot(); renderSteady(); }
+
+api("/api/status").then(d => {
+  showQuota(d.quota);
+  if (d.library) $("#quota").textContent += ` · 내 영상 창고 ${d.library.toLocaleString()}개`;
+  if (d.mock) $("#quota").textContent += " · 테스트 모드";
+  else if (!d.hasKey) $("#searchOut").innerHTML = `<div class="msg err">API 키가 아직 없습니다. 폴더 안 '사용법.md'를 보고 api_key.txt 에 키를 넣은 뒤 다시 실행해 주세요.</div>`;
+}).catch(() => {});
+</script>
+</body>
+</html>

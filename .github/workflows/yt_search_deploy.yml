@@ -1,0 +1,146 @@
+name: Deploy 유튜브 검색 도구
+
+# 유튜브 검색 도구(yt_search/)를 미국 서버에 올린다.
+# - 파이썬 서버는 서버 안에서만(127.0.0.1:8765) 열고, 밖에서는 Caddy가 https + 비밀번호로 받아 넘긴다
+# - 주소: https://34-57-78-164.sslip.io  (sslip.io는 주소 안의 IP로 바로 연결해 주는 무료 이름)
+# - 매일 낮 12시(한국시간) 내 영상 창고 조회수 기록(스테디셀러용)
+# 필요한 GitHub Secrets: YOUTUBE_API_KEY, YT_PASSWORD (선택: YT_USER, 기본 wonho)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'yt_search/**'
+      - '.github/workflows/yt_search_deploy.yml'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      HOST: 34.57.78.164
+      DOMAIN: 34-57-78-164.sslip.io
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets
+        env:
+          K: ${{ secrets.YOUTUBE_API_KEY }}
+          P: ${{ secrets.YT_PASSWORD }}
+        run: |
+          if [ -z "$K" ] || [ -z "$P" ]; then
+            echo "::error::GitHub Secrets에 YOUTUBE_API_KEY 와 YT_PASSWORD 를 먼저 등록하세요"
+            exit 1
+          fi
+
+      - name: SSH key setup
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H $HOST >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Copy files to VM
+        run: |
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no won3ho@$HOST "mkdir -p /home/won3ho/yt_search/seed /home/won3ho/yt_search/cache"
+          scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no yt_search/server.py yt_search/index.html won3ho@$HOST:/home/won3ho/yt_search/
+          scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no yt_search/seed/*.json won3ho@$HOST:/home/won3ho/yt_search/seed/
+
+      - name: Install and restart
+        # 비밀값은 env로만 받고 실행 중에 base64로 바꿔 넘긴다 (공개 저장소라 로그에 값이 찍히면 안 됨)
+        env:
+          K: ${{ secrets.YOUTUBE_API_KEY }}
+          P: ${{ secrets.YT_PASSWORD }}
+          U: ${{ secrets.YT_USER }}
+        run: |
+          KEY_B64=$(printf '%s' "$K" | base64 -w0); echo "::add-mask::$KEY_B64"
+          PW_B64=$(printf '%s' "$P" | base64 -w0); echo "::add-mask::$PW_B64"
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no won3ho@$HOST \
+            "KEY_B64='$KEY_B64' PW_B64='$PW_B64' USERNAME='${U:-wonho}' DOMAIN='$DOMAIN' bash -s" << 'ENDSSH'
+          set -e
+          DIR=/home/won3ho/yt_search
+          mkdir -p "$DIR/cache"
+          # PC에서 쌓은 영상 창고·조회수 기록·채널 기준값은 서버에 없을 때만 처음 한 번 넣는다
+          for f in library.json history.json channel_base.json; do
+            [ -f "$DIR/cache/$f" ] || cp "$DIR/seed/$f" "$DIR/cache/$f"
+          done
+          echo "$KEY_B64" | base64 -d > "$DIR/api_key.txt"
+          chmod 600 "$DIR/api_key.txt"
+
+          echo "--- 80/443 포트 사용 현황"
+          sudo ss -ltnp | grep -E ':(80|443) ' || echo "(비어 있음)"
+
+          if ! command -v caddy >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq debian-keyring debian-archive-keyring apt-transport-https curl gnupg
+            curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+            curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq caddy
+          fi
+          HASH=$(caddy hash-password --plaintext "$(echo "$PW_B64" | base64 -d)")
+          sudo tee /etc/caddy/Caddyfile >/dev/null <<CADDY
+          $DOMAIN {
+          	basic_auth {
+          		$USERNAME $HASH
+          	}
+          	encode gzip
+          	reverse_proxy 127.0.0.1:8765
+          }
+          CADDY
+          sudo systemctl enable caddy >/dev/null 2>&1 || true
+          sudo systemctl restart caddy
+
+          sudo tee /etc/systemd/system/yt_search.service >/dev/null <<UNIT
+          [Unit]
+          Description=YouTube search tool (yt_search)
+          After=network.target
+          [Service]
+          User=won3ho
+          WorkingDirectory=$DIR
+          Environment=PORT=8765
+          Environment=PYTHONIOENCODING=utf-8
+          ExecStart=/usr/bin/python3 $DIR/server.py --no-browser
+          Restart=on-failure
+          RestartSec=10
+          StandardOutput=append:/home/won3ho/yt_search.log
+          StandardError=append:/home/won3ho/yt_search.log
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+
+          sudo tee /etc/systemd/system/yt_search_track.service >/dev/null <<UNIT
+          [Unit]
+          Description=yt_search daily view snapshot
+          [Service]
+          Type=oneshot
+          User=won3ho
+          WorkingDirectory=$DIR
+          Environment=PYTHONIOENCODING=utf-8
+          ExecStart=/usr/bin/python3 $DIR/server.py --track
+          UNIT
+
+          sudo tee /etc/systemd/system/yt_search_track.timer >/dev/null <<UNIT
+          [Unit]
+          Description=yt_search daily view snapshot (12:00 KST)
+          [Timer]
+          OnCalendar=*-*-* 03:00:00 UTC
+          Persistent=true
+          [Install]
+          WantedBy=timers.target
+          UNIT
+
+          sudo systemctl daemon-reload
+          sudo systemctl enable yt_search >/dev/null 2>&1
+          sudo systemctl restart yt_search
+          sudo systemctl enable --now yt_search_track.timer >/dev/null 2>&1
+          sleep 3
+          sudo systemctl is-active yt_search && echo YT_SEARCH_OK || (echo YT_SEARCH_FAIL; tail -20 /home/won3ho/yt_search.log)
+          echo "--- 내부 응답: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/api/status)"
+          echo "--- https 응답(비밀번호 없이 401이면 정상):"
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "https://$DOMAIN/" || true)
+            echo "  $code"; [ "$code" = "401" ] && break; sleep 10
+          done
+          systemctl list-timers yt_search_track.timer --no-pager | head -3
+          ENDSSH
