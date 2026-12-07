@@ -946,6 +946,12 @@ def _fuzzy_holding(text: str, holdings):
             f"보유 종목 근사 대조({n}/{L}자 일치)")
 
 
+# 사람들이 부르는 이름과 네이버 등록명이 달라 원문 규칙으로 안 잡히는 해외 종목(12-07 확인).
+# 김동환 '아마존'(12-07)이 이것 때문에 LLM에만 기댔고, 원문 대조에서 막혀 미인식이 됐다.
+_ALIAS_TICKER = {"아마존": "AMZN", "구글": "GOOGL", "알파벳": "GOOGL", "TSMC": "TSM",
+                 "버크셔": "BRK.B", "버크셔해서웨이": "BRK.B", "노보노디스크": "NVO"}
+
+
 def _grounded(text: str, nm: str, cd: str) -> bool:
     """확정 후보(nm, cd)가 원문에 실제로 근거가 있나. 종목명이 원문에 있거나(오타 15%까지),
     티커·코드가 원문에 그대로 적혀 있어야 한다. LLM이 지어낸 코드를 걸러내는 용도."""
@@ -961,7 +967,15 @@ def _grounded(text: str, nm: str, cd: str) -> bool:
     pat = (r"(?<![가-힣A-Za-z0-9])" + body +
            r"(?![A-Za-z0-9])(?![가-힣])|(?<![가-힣A-Za-z0-9])" + body +
            r"(?=(?:을|를|이|가|은|는|의|도|로|으로|에|와|과|랑)(?![가-힣]))")
-    return re.search(pat, t, re.I) is not None
+    if re.search(pat, t, re.I):
+        return True
+    # 줄여 부른 이름: 이름 자리의 한 단어가 정식명의 앞부분이고 절반 이상이면 인정
+    # ('아마존' → 아마존닷컴). 반대('대덕전자' 글에 '대덕')는 단어가 더 길어서 걸리지 않는다.
+    for w in re.findall(r"[가-힣A-Za-z0-9]+", _name_region(t)):
+        wn = _norm(w)
+        if len(wn) >= 2 and core.startswith(wn) and len(wn) * 2 >= len(core) and wn not in _LEAD_NOISE:
+            return True
+    return False
 
 
 def resolve_stock(text: str, holdings=None, history=None):
@@ -1010,16 +1024,27 @@ def resolve_stock(text: str, holdings=None, history=None):
     elif len(paren) > 1:
         notes.append(f"앞 2줄 괄호 티커 다수({','.join(paren)}) → 미사용")
 
-    heur = _heuristic_names(text)
-    for nm in heur:
-        cands.append(("name", nm, "원문 토큰"))
+    # 이름 자리(사유 표시 '>', '-', '1.' 등 앞 줄들)를 줄 순서대로 본다. 줄마다 약칭 사전도 함께.
+    # 사유 줄 단어는 맨 뒤로 미룬다 — '#매수 아마존 / >클라우드 …'가 클라우드플레어로 잡힐 뻔했다(12-07 테스트).
+    alias_n = {_norm(k): v for k, v in _ALIAS_TICKER.items()}
+    head = _name_head(text) or (text or "").split("\n")[0]
+    heur = []
+    for ln in head.split("\n"):
+        toks = _heuristic_names(ln)
+        for nm in toks:
+            cands.append(("name", nm, "원문 토큰"))
+        for h in toks:
+            if " " not in h and _norm(h) in alias_n:
+                cands.append(("code", alias_n[_norm(h)], f"약칭 사전 '{h}'"))
+                break
+        heur += toks
     # 이름 자리에 해외 티커만 달랑 쓴 경우('#매수 SVIX', '#매수 QLD'). 이름 후보가 다 실패한 뒤에만
     # 본다('SKT'는 이름 후보에서 SK텔레콤으로 먼저 잡혀야 한다 — 미국 SKT는 다른 회사).
     first = next((h for h in heur if " " not in h), "")
     if re.fullmatch(r"[A-Z]{2,5}", first) and not exch and not paren:
         cands.append(("code", first, "원문 티커 토큰"))
 
-    # LLM은 맨 뒤 보조다. 원문 규칙으로 못 찾을 때만 쓰고, 그때도 원문 근거(_grounded)를 확인한다.
+    # LLM은 이름 자리 규칙 다음 보조다. 그때도 원문 근거(_grounded)를 확인한다.
     # 2026-11-16~17 LLM이 앞순위일 때 지어낸 코드 3건이 그대로 기록됐다
     # (김태완 컨텍→한화에어로스페이스, 김동환 누리플렉스→에코캡, 이광훈 티엘비→오스코텍).
     info = resolve_stock_llm(text, holdings=holdings)
@@ -1033,6 +1058,10 @@ def resolve_stock(text: str, holdings=None, history=None):
         for k in ("name_ko", "name_en"):
             if info.get(k):
                 cands.append(("name", info[k], f"LLM {k}"))
+    # 마지막: 사유 줄까지 포함한 앞 5줄 단어(예전 방식). 이름 자리에 이름이 없을 때만 의미가 있다.
+    for nm in _heuristic_names(text):
+        if nm not in heur:
+            cands.append(("name", nm, "원문 토큰(본문)"))
 
     # 원문 토큰이 네이버에서 안 잡히는 경우를 대비한 마지막 보루.
     # 후보 목록 맨 뒤에 두지 않고 여기서 바로 확정하는 이유는, 시트에 이미
@@ -2220,9 +2249,13 @@ def sell_across(cache, member, stock, sell_date, sell_all=False, count=1, rec_hi
 #             다음 데일리가 매도일 종가로 확정). dry=True면 판정 결과만 운영자에게 보낸다.
 # 처리 후엔 목록에서 지워도 된다(남겨둬도 id 때문에 재실행 안 됨).
 STARTUP_OPS = [
-    {"id": "20261207-log-kdh-amzn", "op": "dispatch", "workflow": "listener_log.yml",
-     "inputs": {"pattern": "김동환|아마존|AMZN", "lines": "20", "scan": "20000"},
-     "why": "김동환 아마존 추천 처리 내역 확인"},
+    # 처리 완료: 20261207-log-kdh-amzn (김동환 아마존 미인식 확인)
+    {"id": "20261207-kdh-amzn-buy", "op": "buy", "allow_dup": True,
+     "person": "김동환", "stock": "아마존닷컴(AMZN)", "rec_date": "2026-12-07", "quarter": (26, 4),
+     "why": "'아마존' 추천 — LLM은 AMZN으로 맞혔는데 원문 대조가 '아마존닷컴'과 달라 막음(사용자 지시로 등록)"},
+    {"id": "20261207-log-kdh-amzn-buy", "op": "dispatch", "workflow": "listener_log.yml",
+     "inputs": {"pattern": "OPS", "lines": "4", "scan": "3000"},
+     "why": "등록 결과 확인"},
     {"id": "20261203-log-kdh-sell", "op": "dispatch", "workflow": "listener_log.yml",
      "inputs": {"pattern": "김동환|누리플렉스", "lines": "30", "scan": "20000"},
      "why": "김동환 '#매도 #누리플렉스' 처리 내역 확인(2개 중 1개만 매도)"},
