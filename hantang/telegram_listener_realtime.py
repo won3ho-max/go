@@ -2250,6 +2250,9 @@ def sell_across(cache, member, stock, sell_date, sell_all=False, count=1, rec_hi
 # 처리 후엔 목록에서 지워도 된다(남겨둬도 id 때문에 재실행 안 됨).
 STARTUP_OPS = [
     # 처리 완료: 20261207-log-kdh-amzn (김동환 아마존 미인식 확인)
+    {"id": "20261207-kdh-amzn-announce", "op": "announce",
+     "text": "✅ 김동환 · 아마존닷컴(AMZN) 추천 접수 (12/7 추천)\n아까 봇이 종목을 못 알아봤던 건, 총무 확인 후 등록했어요. 미추천 패널티 없어요.",
+     "why": "수동 등록 결과 단톡방 안내(사용자 지시)"},
     {"id": "20261207-kdh-amzn-buy", "op": "buy", "allow_dup": True,
      "person": "김동환", "stock": "아마존닷컴(AMZN)", "rec_date": "2026-12-07", "quarter": (26, 4),
      "why": "'아마존' 추천 — LLM은 AMZN으로 맞혔는데 원문 대조가 '아마존닷컴'과 달라 막음(사용자 지시로 등록)"},
@@ -2415,6 +2418,19 @@ def run_startup_ops(cache):
                         cache.refresh(ws)
                 msg = (f"🛠 [OPS 실현 정정] {oid}\n{okn}건 정정" +
                        (f", 건너뜀 {len(skip)}건: " + ", ".join(skip) if skip else ""))
+                notify_admin(msg)
+                log(msg.replace("\n", " | "))
+                done.add(oid)
+                OPS_DONE_FILE.write_text("\n".join(sorted(done)))
+                continue
+            if op.get("op") == "announce":
+                # 단톡방에 안내 글 한 번 보내기(수동 등록·정정 결과 알림 등). 받는 곳은 학습된 단톡방.
+                gid = group_chat_id()
+                if not gid:
+                    raise RuntimeError("단톡방 chat_id 미등록 — 보내지 않음")
+                if not tg_send(gid, op["text"]):
+                    raise RuntimeError("텔레그램 발송 실패")
+                msg = f"📣 [OPS 단톡방 안내] {oid}\n{op['text']}"
                 notify_admin(msg)
                 log(msg.replace("\n", " | "))
                 done.add(oid)

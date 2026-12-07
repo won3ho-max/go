@@ -135,6 +135,7 @@ pip: `gspread google-auth requests yfinance python-dateutil Pillow exchange_cale
 | `bonus` | 실현에 보너스·조정 행 추가(S=100, T=100+pct) | 같은 라벨·날짜 있으면 중단 |
 | `relabel` | 활성 종목명 정정(J) + L·M 비움 | 종목·추천일 일치 활성 행 정확히 1건 |
 | `fix_realized` | 실현 행 S·T 정정(다건) | 행마다 종목·추천일·매도일·기존 S·T 일치 |
+| `announce` | 단톡방에 안내 글 1회(`text`) — 수동 등록·정정 결과 알림 | 단톡방 chat_id 학습돼 있어야 함 |
 | `dispatch` | 워크플로 실행(VM dispatch PAT) — `daily_report` test_mode, `listener_log` 등 | — |
 
 **재발송 절차**: `dispatch daily_report test_mode=true` → Actions 로그 확인 → `test_mode=false`.
@@ -474,3 +475,4 @@ LLM 오답(엉뚱한 코드)을 주입해도 같은 답이 나와야 한다.
 | 11-27 | (이번 커밋) | LLM 맨 뒤로·재매수·단독 티커, 매수 기록 전수 대조, 김태완 컨텍 정정 |
 | 12-03 | (이번 커밋) | 추천·매도 결과를 단톡방 메시지에 답장 |
 | 12-07 | (이번 커밋) | 약칭 사전·줄임 이름 대조, 이름 자리 우선 후보 순서, 김동환 아마존 등록 |
+| 12-07 | (이번 커밋) | STARTUP_OPS `announce`(단톡방 안내), 김동환 아마존 등록 안내 |
