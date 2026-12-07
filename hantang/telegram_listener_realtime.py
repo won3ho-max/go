@@ -2249,6 +2249,9 @@ def sell_across(cache, member, stock, sell_date, sell_all=False, count=1, rec_hi
 #             다음 데일리가 매도일 종가로 확정). dry=True면 판정 결과만 운영자에게 보낸다.
 # 처리 후엔 목록에서 지워도 된다(남겨둬도 id 때문에 재실행 안 됨).
 STARTUP_OPS = [
+    {"id": "20261207-log-announce", "op": "dispatch", "workflow": "listener_log.yml",
+     "inputs": {"pattern": "OPS", "lines": "4", "scan": "3000"},
+     "why": "아마존 등록 안내 발송 확인"},
     # 처리 완료: 20261207-log-kdh-amzn (김동환 아마존 미인식 확인)
     {"id": "20261207-kdh-amzn-announce", "op": "announce",
      "text": "✅ 김동환 · 아마존닷컴(AMZN) 추천 접수 (12/7 추천)\n아까 봇이 종목을 못 알아봤던 건, 총무 확인 후 등록했어요. 미추천 패널티 없어요.",
