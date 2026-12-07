@@ -2220,6 +2220,9 @@ def sell_across(cache, member, stock, sell_date, sell_all=False, count=1, rec_hi
 #             다음 데일리가 매도일 종가로 확정). dry=True면 판정 결과만 운영자에게 보낸다.
 # 처리 후엔 목록에서 지워도 된다(남겨둬도 id 때문에 재실행 안 됨).
 STARTUP_OPS = [
+    {"id": "20261207-log-kdh-amzn", "op": "dispatch", "workflow": "listener_log.yml",
+     "inputs": {"pattern": "김동환|아마존|AMZN", "lines": "20", "scan": "20000"},
+     "why": "김동환 아마존 추천 처리 내역 확인"},
     {"id": "20261203-log-kdh-sell", "op": "dispatch", "workflow": "listener_log.yml",
      "inputs": {"pattern": "김동환|누리플렉스", "lines": "30", "scan": "20000"},
      "why": "김동환 '#매도 #누리플렉스' 처리 내역 확인(2개 중 1개만 매도)"},
